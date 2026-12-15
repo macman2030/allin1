@@ -10,7 +10,7 @@ Allin1 is a single interactive Bash script that sets up and runs a private serve
 
 The current version is **V11.0** (`Allin1.V11.sh`). Inside the script it calls itself `jitsi-wg-manager.sh`.
 
-**User guide:** [read it online](https://macman2030.github.io/allin1/) once GitHub Pages is switched on for this repository, or download [`Allin1 V11 User Guide.html`](Allin1%20V11%20User%20Guide.html) and open it in a browser.
+**User guide:** [read it online](https://macman2030.github.io/allin1/), or download [`Allin1 V11 User Guide.html`](Allin1%20V11%20User%20Guide.html) and open it in a browser.
 
 ## Contents
 
@@ -140,8 +140,8 @@ More help is in the user guide's troubleshooting section.
 |---|---|
 | `Allin1.V11.sh` | **Current version (V11.0).** Run this one. |
 | `Allin1.V11.sh.sha256` | SHA-256 checksum of the script, for the check in [Quick start](#quick-start). Update it with every new version of the script. |
-| `Allin1 V11 User Guide.html` | How to use V11: menu tree, setup wizards, common jobs, safety checks, ports and paths, troubleshooting, and a searchable reference of all 182 manager functions. Download it and open it in a browser, or read it online once GitHub Pages is on. |
-| `index.html` | Opens the user guide when the repository is shown through GitHub Pages. |
+| `Allin1 V11 User Guide.html` | How to use V11: menu tree, setup wizards, common jobs, safety checks, ports and paths, troubleshooting, and a searchable reference of all 182 manager functions. Download it and open it in a browser, or [read it online](https://macman2030.github.io/allin1/). |
+| `index.html` | Opens the user guide at the GitHub Pages address, https://macman2030.github.io/allin1/. |
 | `README.md` | This file. |
 
 ## What the V11 tests did and did not cover
