@@ -10,6 +10,23 @@ Allin1 is a single interactive Bash script that sets up and runs a private serve
 
 The current version is **V11.0** (`Allin1.V11.sh`). Inside the script it calls itself `jitsi-wg-manager.sh`.
 
+**User guide:** [read it online](https://macman2030.github.io/allin1/) once GitHub Pages is switched on for this repository, or download [`Allin1 V11 User Guide.html`](Allin1%20V11%20User%20Guide.html) and open it in a browser.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Menu overview](#menu-overview)
+- [New in V11: client-to-client on/off](#new-in-v11-client-to-client-onoff)
+- [Updating to a newer version](#updating-to-a-newer-version)
+- [Uninstalling](#uninstalling)
+- [Troubleshooting](#troubleshooting)
+- [Files in this repository](#files-in-this-repository)
+- [What the V11 tests did and did not cover](#what-the-v11-tests-did-and-did-not-cover)
+- [Files the script creates on your server](#files-the-script-creates-on-your-server)
+- [Credits and licences](#credits-and-licences)
+- [Disclaimer](#disclaimer)
+
 ## Requirements
 
 - Ubuntu 24.04 LTS (other versions are refused unless you pass `--force-os`, at your own risk)
@@ -21,10 +38,16 @@ The current version is **V11.0** (`Allin1.V11.sh`). Inside the script it calls i
 
 ## Quick start
 
+Download the script and its checksum, check it, then run it:
+
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/macman2030/allin1/main/Allin1.V11.sh
+curl -fsSLO https://raw.githubusercontent.com/macman2030/allin1/main/Allin1.V11.sh.sha256
+sha256sum -c Allin1.V11.sh.sha256      # must print: Allin1.V11.sh: OK
 sudo bash Allin1.V11.sh
 ```
+
+If the check does not print `OK`, do not run the file: download it again. The checksum (SHA-256, Secure Hash Algorithm 256-bit) catches a broken or incomplete download. It comes from this same repository, so it cannot protect you if the repository itself were changed by someone else.
 
 Options: `--help` shows the usage line, and `--force-os` runs it on a system other than Ubuntu 24.04.
 
@@ -56,12 +79,70 @@ A suggested order for a new server:
 - WireGuard: OFF is enforced by a firewall rule (a small systemd service, or a firewalld rule) and checked against the live firewall; a repair is offered if the rule goes missing.
 - OpenVPN: the switch updates the server settings and firewall rules and restarts OpenVPN; if anything fails, the previous files are restored.
 
+## Updating to a newer version
+
+1. Download the new script and its checksum file, and check it as in [Quick start](#quick-start).
+2. Run the new script with `sudo bash`. It looks at the server itself to see what is installed, so nothing is reinstalled.
+3. Delete the old script file if you like.
+
+Updating the script does not change a VPN that is already installed. For example, after moving to V11 the client-to-client setting stays as it was until you change it in the VPN menu.
+
+Inside the script, two menu items update the apps themselves:
+
+- **Jitsi Meet → Info & upgrade command** shows the command that pulls the newest Jitsi images.
+- **ownCloud → Update** moves to the newest release in the same release line. Moving to a newer release line is a manual step.
+
+## Uninstalling
+
+Remove one part at a time from its own menu, or everything at once:
+
+| To remove | Menu path |
+|---|---|
+| Jitsi Meet | Jitsi Meet → Uninstall (certificates are backed up first) |
+| ownCloud | ownCloud → Uninstall → keep data for a reinstall, or delete everything (type `ROLLBACK`) |
+| WireGuard or OpenVPN | VPN → Uninstall (refused while the SSH lockdown is on: remove the lockdown first) |
+| SSH VPN-only lockdown | Server security → Remove SSH VPN-only lockdown |
+| OS hardening | Server security → Undo OS hardening (stock SSH on port 22, fail2ban removed, UFW off) |
+| Docker Engine | System → Remove Docker Engine (only after Jitsi and ownCloud are gone) |
+| **Everything** | System → FULL ROLLBACK (type `ROLLBACK`). It removes the parts in a safe order, then asks whether to delete its own log and reports |
+
+After that, delete the script file itself.
+
+## Troubleshooting
+
+**Locked out of SSH after the VPN-only lockdown.** Open your hosting provider's web console (it does not use SSH) and run the command below, with your SSH port in place of `22`. Then use **Server security → Remove SSH VPN-only lockdown**, fix the VPN, and lock down again when a VPN device works.
+
+```bash
+ufw allow 22/tcp && ufw reload
+```
+
+**"Ports 80/443 are in use by Jitsi Meet / ownCloud".** Only one of the two can use the web ports at a time. The script offers to stop the other one; its data and settings are kept.
+
+**"Ports 80/443 are used by …, which this tool does not manage".** Another program (for example a web server you installed yourself) holds the ports. Stop or reconfigure it, then try again. Nothing was changed.
+
+**"OpenVPN is using TCP port 443".** OpenVPN on TCP 443 blocks Jitsi and ownCloud. Uninstall OpenVPN and install it again on UDP or port 1194.
+
+**"Interactive menu needs a terminal (TTY)".** Run the script from a normal SSH session. It cannot run through a pipe or cron. When chaining commands over SSH, use `ssh -t`.
+
+**Colours or box lines look wrong.** Run it without colours: `NO_COLOR=1 sudo -E bash Allin1.V11.sh`.
+
+**"Saved as OFF, but the blocking rule is missing from the running firewall right now"** (WireGuard). Choose **Re-apply OFF** in the same screen.
+
+**"Could not switch client-to-client traffic"**. Nothing changed and the old setting is kept. For OpenVPN, the previous files were restored, and a copy stays in `/var/lib/jitsi-wg-manager/c2c-backup-<date>`.
+
+**Where is the record of what happened?** Every action is written to `/var/log/jitsi-wg-manager.log`, and installs and security changes save a report in `/root/jitsi-reports/`.
+
+More help is in the user guide's troubleshooting section.
+
 ## Files in this repository
 
 | File | What it is |
 |---|---|
 | `Allin1.V11.sh` | **Current version (V11.0).** Run this one. |
-| `Allin1 V11 User Guide.html` | How to use V11: menu tree, setup wizards, common jobs, safety checks, ports and paths, troubleshooting, and a searchable reference of all 182 manager functions. Download it and open it in a browser. |
+| `Allin1.V11.sh.sha256` | SHA-256 checksum of the script, for the check in [Quick start](#quick-start). Update it with every new version of the script. |
+| `Allin1 V11 User Guide.html` | How to use V11: menu tree, setup wizards, common jobs, safety checks, ports and paths, troubleshooting, and a searchable reference of all 182 manager functions. Download it and open it in a browser, or read it online once GitHub Pages is on. |
+| `index.html` | Opens the user guide when the repository is shown through GitHub Pages. |
+| `README.md` | This file. |
 
 ## What the V11 tests did and did not cover
 
