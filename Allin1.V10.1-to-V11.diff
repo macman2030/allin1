@@ -1,0 +1,470 @@
+--- orig/Allin1.V10.1.sh	2026-12-14 12:53:59.492039695 +0000
++++ new/Allin1.V11.sh	2026-12-14 13:15:08.790972320 +0000
+@@ -4,9 +4,11 @@
+ #   Jitsi Meet · ownCloud Infinite Scale
+ #   VPN: WireGuard (hwdsl2) or OpenVPN (angristan) — both installers embedded
+ #   OS hardening · Fail2ban · SSH VPN-only lockdown · Rollback
++#   v11.0: VPN client-to-client traffic on/off (WireGuard and OpenVPN) — asked at install,
++#          switchable any time from the VPN menu
+ # Usage : sudo bash jitsi-wg-manager.sh   [--force-os] [--help]
+ #===============================================================================
+-MGR_VERSION="10.0"
++MGR_VERSION="11.0"
+ set -euo pipefail
+ 
+ #=== Globals & paths ============================================================
+@@ -30,6 +32,12 @@
+ OVPN_SUBNET="10.8.0.0/24"
+ OVPN_LOG="/var/log/openvpn-install.log"
+ OVPN_SOCK="/var/run/openvpn-server/server.sock"
++OVPN_MANIFEST="/etc/openvpn/server/openvpn-install.conf"   # installer's policy record (read by its uninstaller)
++OVPN_IPT_ADD="/etc/iptables/add-openvpn-rules.sh"
++OVPN_NFT="/etc/nftables/openvpn.nft"
++OVPN_SYSCTL="/etc/sysctl.d/99-openvpn.conf"
++WG_IFACE="wg0"
++WG_C2C_UNIT="/etc/systemd/system/wg-c2c-isolation.service"
+ F2B_JAIL="/etc/fail2ban/jail.local"
+ SSHD_DROPIN="/etc/ssh/sshd_config.d/99-hardening.conf"
+ WIPE_SCRIPT="/usr/local/bin/jitsi-privacy-wipe.sh"
+@@ -815,6 +823,10 @@
+   if is_ovpn_installed; then warn "OpenVPN is installed — only one VPN can be installed. Uninstall it first."; pause; return 0; fi
+   note "The guided installer asks: server address, VPN port, FIRST CLIENT NAME, client DNS."
+   note "The first client's QR code is shown after the installation report."
++  local allow c2c=off
++  note "Client-to-client: OFF = each device reaches only this server and the internet (recommended)."
++  ask_yn allow "Let VPN devices reach each other (client-to-client traffic)?" "no"
++  [[ "$allow" == yes ]] && c2c=on
+   local go; ask_yn go "Start WireGuard installation now?" "yes"
+   [[ "$go" == "yes" ]] || return 0
+   ensure_base_pkgs
+@@ -826,7 +838,9 @@
+   port=$(wg_port)
+   first=$(wg_clients | sed -n 1p); cdir=$(wg_client_dir)
+   if ufw_active; then ufw allow "${port}/udp" comment 'WireGuard'; fi
+-  audit "WG installed port=$port first_client=$first"
++  wg_c2c_set "$c2c" || warn "Could not apply client-to-client = ${c2c^^} — set it from the VPN menu."
++  c2c=$(wg_c2c_state)
++  audit "WG installed port=$port first_client=$first c2c=$c2c"
+ 
+   save_report "wireguard-install" <<EOF
+ =========================================================
+@@ -835,10 +849,11 @@
+  Status         : $(systemctl is-active wg-quick@wg0 2>/dev/null || true)
+  Listen port    : udp/$port
+  VPN subnet     : $WG_SUBNET (server: 10.7.0.1)
++ Client-to-client: ${c2c^^} — $(c2c_label "$c2c")
+  First client   : $first
+  Client config  : $cdir/$first.conf
+  Server config  : $WG_CONF
+- Manage         : main menu 3 (add / list / QR / remove clients, uninstall)
++ Manage         : main menu 3 (add / list / QR / remove clients, client-to-client, uninstall)
+ =========================================================
+ EOF
+   title "First VPN client '$first' — scan this QR with the WireGuard app"
+@@ -1017,7 +1032,7 @@
+   if is_wg_installed; then warn "WireGuard is installed — only one VPN can be installed. Uninstall it first."; pause; return 0; fi
+   ensure_base_pkgs
+   local pubip ep="" proto=udp port="" dns=unbound d1="" d2="" tls=1.2 sdays=3650 cdays=3650 \
+-        client="client" usepw=no r why
++        client="client" usepw=no c2c=no r why
+   OVPN_PW=""; OVPN_PW_AUTO="no"
+   pubip=$(ovpn_public_ip)
+   while true; do
+@@ -1084,6 +1099,9 @@
+     ask_yn usepw "Protect '$client' file with a password?" "no"
+     if [[ "$usepw" == yes ]]; then prompt_ovpn_password; fi
+ 
++    note "Q10 — Client-to-client: OFF = each device reaches only this server and the internet."
++    ask_yn c2c "Let VPN devices reach each other (client-to-client traffic)?" "$c2c"
++
+     echo
+     cat <<EOF
+   ┌─ Review ─────────────────────────────────────────────────────────
+@@ -1093,8 +1111,9 @@
+   │ TLS            : $([[ $tls == 1.3 ]] && echo "TLS 1.3 only" || echo "TLS 1.2 minimum")
+   │ Certificates   : server $sdays days, clients $cdays days
+   │ First client   : $client$([[ $usepw == yes ]] && echo " (password-protected)")
++  │ Client-to-client: $([[ $c2c == yes ]] && echo "ON — devices can reach each other" || echo "OFF — devices isolated from each other")
+   │ Fixed          : ECDSA P-256 · tls-crypt-v2 (key per client) · AES-128-GCM
+-  │                  clients isolated from each other · VPN subnet $OVPN_SUBNET
++  │                  VPN subnet $OVPN_SUBNET
+   └──────────────────────────────────────────────────────────────────
+ EOF
+     choose r "Confirm:" "Cancel — back to menu" "Install OpenVPN" "Edit answers"
+@@ -1104,7 +1123,8 @@
+   local had_unbound=no; dpkg -s unbound >/dev/null 2>&1 && had_unbound=yes
+   local -a envs=() args=(install --endpoint "$ep" --protocol "$proto" --port "$port" --dns "$dns"
+     --cipher AES-128-GCM --cert-type ecdsa --cert-curve prime256v1 --tls-sig crypt-v2
+-    --tls-version-min "$tls" --server-cert-days "$sdays" --no-client-to-client
++    --tls-version-min "$tls" --server-cert-days "$sdays"
++    "$([[ $c2c == yes ]] && echo --client-to-client || echo --no-client-to-client)"
+     --client "$client" --client-cert-days "$cdays")
+   if [[ $dns == custom ]]; then args+=(--dns-primary "$d1"); [[ -n "$d2" ]] && args+=(--dns-secondary "$d2"); fi
+   if [[ $usepw == yes ]]; then envs=("PASSPHRASE=$OVPN_PW"); args+=(--client-password); fi
+@@ -1121,7 +1141,7 @@
+   fi
+   install -m 600 /dev/null "$STATE_DIR/openvpn.state"
+   printf 'CLIENT_DAYS=%s\nHAD_UNBOUND=%s\n' "$cdays" "$had_unbound" > "$STATE_DIR/openvpn.state"
+-  audit "OVPN installed $proto/$port dns=$dns tls=$tls first_client=$client pw=$usepw"
++  audit "OVPN installed $proto/$port dns=$dns tls=$tls first_client=$client pw=$usepw c2c=$(ovpn_c2c_state)"
+ 
+   save_report "openvpn-install" <<EOF
+ =========================================================
+@@ -1133,11 +1153,12 @@
+  Client DNS     : $dns
+  Security       : ECDSA P-256 · tls-crypt-v2 · AES-128-GCM · TLS $([[ $tls == 1.3 ]] && echo "1.3 only" || echo "1.2+")
+  Certificates   : server $sdays days · clients $cdays days
++ Client-to-client: $(ovpn_c2c_state | tr '[:lower:]' '[:upper:]') — $(c2c_label "$(ovpn_c2c_state)")
+  First client   : $client$([[ $usepw == yes ]] && echo " (password-protected)")
+  Client file    : $(ovpn_client_file "$client")
+  Server config  : $OVPN_CONF
+  Installer log  : $OVPN_LOG
+- Manage         : main menu 3 (clients, connections, renew, revoke, uninstall)
++ Manage         : main menu 3 (clients, connections, renew, revoke, client-to-client, uninstall)
+ =========================================================
+ EOF
+   title "First VPN client '$client'"
+@@ -1243,6 +1264,271 @@
+   audit "ROLLBACK openvpn"
+ }
+ 
++#=== VPN client-to-client traffic (on/off) ======================================
++# ON  = devices on the VPN can reach each other (VPN IP to VPN IP).
++# OFF = each device reaches only the server / internet; device-to-device traffic is rejected.
++# WireGuard : hwdsl2 forwards everything from 10.7.0.0/24, so devices can reach each other by default.
++#             OFF adds a REJECT for wg0 -> wg0 (own systemd unit tied to wg-iptables, or firewalld direct rule).
++# OpenVPN   : angristan's choice is fixed at install time; switching it edits server.conf
++#             ('client-to-client'), the installer's own firewall rules and its policy manifest.
++vpn_c2c_state() { # -> on | off   (for the installed VPN)
++  case $(vpn_kind) in
++    wireguard) wg_c2c_state ;;
++    openvpn)   ovpn_c2c_state ;;
++    *)         echo off ;;
++  esac
++}
++c2c_label() { [[ "$1" == on ]] && echo "devices can reach each other" || echo "devices isolated from each other"; }
++
++#--- WireGuard -------------------------------------------------------------------
++wg_firewalld() { systemctl is-active --quiet firewalld 2>/dev/null; }
++wg_c2c_fwd_rule() { # wg_c2c_fwd_rule ipv4|ipv6 -> firewalld direct-rule arguments
++  echo "$1 filter FORWARD 0 -i $WG_IFACE -o $WG_IFACE -j REJECT"
++}
++wg_ipt_path() { # iptables binary used by hwdsl2's wg-iptables.service (iptables-legacy on OpenVZ)
++  local p; p=$(awk -F'[= ]' '/^ExecStart=/ { print $2; exit }' /etc/systemd/system/wg-iptables.service 2>/dev/null || true)
++  [[ -n "$p" && -x "$p" ]] || p=$(command -v iptables || echo /usr/sbin/iptables)
++  echo "$p"
++}
++wg_c2c_state() {
++  if wg_firewalld; then
++    # shellcheck disable=SC2046  # word-split on purpose: direct-rule arguments
++    firewall-cmd -q --permanent --direct --query-rule $(wg_c2c_fwd_rule ipv4) 2>/dev/null && { echo off; return; }
++    echo on; return
++  fi
++  [[ -f "$WG_C2C_UNIT" ]] && echo off || echo on
++}
++wg_c2c_live_blocked() { # 0 when the REJECT rule is really in the running firewall
++  if wg_firewalld; then
++    # shellcheck disable=SC2046
++    firewall-cmd -q --direct --query-rule $(wg_c2c_fwd_rule ipv4) 2>/dev/null; return
++  fi
++  "$(wg_ipt_path)" -w 5 -C FORWARD -i "$WG_IFACE" -o "$WG_IFACE" -j REJECT 2>/dev/null
++}
++wg_c2c_write_unit() {
++  local ipt ip6t; ipt=$(wg_ipt_path); ip6t="${ipt%/*}/$(basename "$ipt" | sed 's/^iptables/ip6tables/')"
++  [[ -x "$ip6t" ]] || ip6t=$(command -v ip6tables || echo /usr/sbin/ip6tables)
++  cat > "$WG_C2C_UNIT" <<EOF
++# Written by the server manager (Allin1) — VPN client-to-client = OFF.
++# Rejects WireGuard device-to-device traffic. PartOf/After wg-iptables.service keeps this
++# rule ABOVE hwdsl2's "FORWARD -s $WG_SUBNET -j ACCEPT" whenever that service (re)starts.
++[Unit]
++Description=Block WireGuard client-to-client traffic (server manager)
++After=network-online.target wg-iptables.service wg-quick@$WG_IFACE.service
++Wants=network-online.target
++PartOf=wg-iptables.service
++[Service]
++Type=oneshot
++RemainAfterExit=yes
++ExecStartPre=-$ipt -w 5 -D FORWARD -i $WG_IFACE -o $WG_IFACE -j REJECT
++ExecStartPre=-$ip6t -w 5 -D FORWARD -i $WG_IFACE -o $WG_IFACE -j REJECT
++ExecStart=$ipt -w 5 -I FORWARD 1 -i $WG_IFACE -o $WG_IFACE -j REJECT
++ExecStart=-$ip6t -w 5 -I FORWARD 1 -i $WG_IFACE -o $WG_IFACE -j REJECT
++ExecStop=-$ipt -w 5 -D FORWARD -i $WG_IFACE -o $WG_IFACE -j REJECT
++ExecStop=-$ip6t -w 5 -D FORWARD -i $WG_IFACE -o $WG_IFACE -j REJECT
++[Install]
++WantedBy=multi-user.target wg-iptables.service
++EOF
++  chmod 644 "$WG_C2C_UNIT"
++}
++wg_c2c_flush_live() { # remove every copy of the REJECT rule from the running firewall
++  local ipt ip6t i; ipt=$(wg_ipt_path); ip6t="${ipt%/*}/$(basename "$ipt" | sed 's/^iptables/ip6tables/')"
++  [[ -x "$ip6t" ]] || ip6t=$(command -v ip6tables || true)
++  for i in 1 2 3 4 5; do "$ipt" -w 5 -D FORWARD -i "$WG_IFACE" -o "$WG_IFACE" -j REJECT 2>/dev/null || break; done
++  [[ -n "$ip6t" ]] || return 0
++  for i in 1 2 3 4 5; do "$ip6t" -w 5 -D FORWARD -i "$WG_IFACE" -o "$WG_IFACE" -j REJECT 2>/dev/null || break; done
++  return 0
++}
++wg_c2c_set() { # wg_c2c_set on|off -> 0 when applied and verified
++  local want=$1 fam
++  if wg_firewalld; then
++    for fam in ipv4 ipv6; do
++      # shellcheck disable=SC2046
++      if [[ "$want" == off ]]; then
++        firewall-cmd -q --direct --query-rule $(wg_c2c_fwd_rule $fam) 2>/dev/null \
++          || firewall-cmd -q --direct --add-rule $(wg_c2c_fwd_rule $fam) || return 1
++        firewall-cmd -q --permanent --direct --query-rule $(wg_c2c_fwd_rule $fam) 2>/dev/null \
++          || firewall-cmd -q --permanent --direct --add-rule $(wg_c2c_fwd_rule $fam) || return 1
++      else
++        firewall-cmd -q --direct --remove-rule $(wg_c2c_fwd_rule $fam) 2>/dev/null || true
++        firewall-cmd -q --permanent --direct --remove-rule $(wg_c2c_fwd_rule $fam) 2>/dev/null || true
++      fi
++    done
++  elif [[ "$want" == off ]]; then
++    wg_c2c_write_unit
++    systemctl daemon-reload
++    systemctl enable "$(basename "$WG_C2C_UNIT")" >/dev/null 2>&1 || true
++    systemctl restart "$(basename "$WG_C2C_UNIT")" || return 1
++  else
++    if [[ -f "$WG_C2C_UNIT" ]]; then
++      systemctl disable --now "$(basename "$WG_C2C_UNIT")" >/dev/null 2>&1 || true
++      rm -f "$WG_C2C_UNIT"; systemctl daemon-reload
++    fi
++    wg_c2c_flush_live
++  fi
++  # verify against the running firewall, not just the saved config
++  if [[ "$want" == off ]]; then wg_c2c_live_blocked; return; fi
++  if wg_c2c_live_blocked; then return 1; fi
++  return 0
++}
++wg_c2c_cleanup() { # used when WireGuard is removed: leave no rule or unit behind
++  wg_c2c_set on >/dev/null 2>&1 || true
++}
++
++#--- OpenVPN ---------------------------------------------------------------------
++ovpn_c2c_state() { grep -Eq '^[[:space:]]*client-to-client[[:space:]]*$' "$OVPN_CONF" 2>/dev/null && echo on || echo off; }
++ovpn_manifest_get() { grep -m1 "^$1=" "$OVPN_MANIFEST" 2>/dev/null | cut -d= -f2- || true; }
++ovpn_fw_backend() { # as recorded by the installer; detected the same way when the manifest is missing
++  local b; b=$(ovpn_manifest_get FIREWALL_BACKEND)
++  if [[ -z "$b" ]]; then
++    if systemctl is-active --quiet firewalld 2>/dev/null; then b=firewalld
++    elif [[ -f "$OVPN_NFT" ]]; then b=nftables
++    else b=iptables; fi
++  fi
++  echo "$b"
++}
++ovpn_subnet4() { awk '$1 == "server" { print $2; exit }' "$OVPN_CONF" 2>/dev/null || true; }
++ovpn_subnet6() { awk '$1 == "server-ipv6" { sub(/\/.*/, "", $2); print $2; exit }' "$OVPN_CONF" 2>/dev/null || true; }
++
++# c2c_edit_rules FILE on|off LINE START_RE TAIL_RE
++#   on : insert LINE once, before the first line matching TAIL_RE that comes after a START_RE
++#        line (the installer's own order: local networks -> client-to-client -> protected/final rule)
++#   off: delete every copy of LINE
++c2c_edit_rules() {
++  local f=$1 want=$2 line=$3 start=$4 tail=$5 tmp
++  [[ -f "$f" ]] || return 0
++  tmp="$f.c2c"
++  if [[ "$want" == off ]]; then
++    L="$line" awk '$0 != ENVIRON["L"]' "$f" > "$tmp" && cat "$tmp" > "$f"; rm -f "$tmp"; return 0
++  fi
++  grep -Fxq -- "$line" "$f" && return 0
++  grep -Eq -- "$start" "$f" || return 0           # family not configured by the installer: nothing to add
++  L="$line" S="$start" T="$tail" awk '
++    BEGIN { l = ENVIRON["L"]; s = ENVIRON["S"]; t = ENVIRON["T"] }
++    !done && seen && $0 ~ t { print l; done = 1 }
++    $0 ~ s { seen = 1 }
++    { print }
++    END { if (!done) exit 3 }' "$f" > "$tmp" \
++    || { rm -f "$tmp"; warn "Could not find where to add the rule in $f."; return 1; }
++  cat "$tmp" > "$f"; rm -f "$tmp"
++}
++ovpn_c2c_firewall() { # ovpn_c2c_firewall on|off -> rewrite + reload the installer's own rules
++  local want=$1 s4 s6 be; s4=$(ovpn_subnet4); s6=$(ovpn_subnet6); be=$(ovpn_fw_backend)
++  # same conditions as the installer: no IPv4 rule in IPv6-only mode, no IPv6 rule without IPv6 clients
++  [[ "$(ovpn_manifest_get CLIENT_IPV4)" == n ]] && s4=""
++  [[ "$(ovpn_manifest_get CLIENT_IPV6)" == n ]] && s6=""
++  case $be in
++    iptables)
++      [[ -f "$OVPN_IPT_ADD" ]] || { warn "$OVPN_IPT_ADD not found — firewall left unchanged."; return 1; }
++      if [[ -n "$s4" ]]; then
++        c2c_edit_rules "$OVPN_IPT_ADD" "$want" "iptables -A OPENVPN_INSTALL_FORWARD -d $s4/24 -j ACCEPT" \
++          '^iptables -N OPENVPN_INSTALL_FORWARD$' \
++          '^iptables -A OPENVPN_INSTALL_FORWARD (-d [^ ]+ )?-j REJECT$|^iptables -A OPENVPN_INSTALL_FORWARD -j ACCEPT$' || return 1
++      fi
++      if [[ -n "$s6" ]]; then
++        c2c_edit_rules "$OVPN_IPT_ADD" "$want" "ip6tables -A OPENVPN_INSTALL_FORWARD -d $s6/112 -j ACCEPT" \
++          '^ip6tables -N OPENVPN_INSTALL_FORWARD$' \
++          '^ip6tables -A OPENVPN_INSTALL_FORWARD (-d [^ ]+ )?-j REJECT$|^ip6tables -A OPENVPN_INSTALL_FORWARD -j ACCEPT$' || return 1
++      fi
++      systemctl restart iptables-openvpn || { warn "iptables-openvpn did not restart — check: systemctl status iptables-openvpn"; return 1; }
++      ;;
++    nftables)
++      [[ -f "$OVPN_NFT" ]] || { warn "$OVPN_NFT not found — firewall left unchanged."; return 1; }
++      local tb=$'\t\t' sq='"tun*"'
++      if [[ -n "$s4" ]]; then
++        c2c_edit_rules "$OVPN_NFT" "$want" "${tb}iifname $sq ip saddr $s4/24 ip daddr $s4/24 accept" \
++          '^[[:space:]]*chain forward \{' \
++          "^[[:space:]]*iifname \"tun\\*\" ip saddr ${s4//./\\.}/24 (ip daddr [^ ]+ drop|accept|drop)\$" || return 1
++      fi
++      if [[ -n "$s6" ]]; then
++        c2c_edit_rules "$OVPN_NFT" "$want" "${tb}iifname $sq ip6 saddr ${s6}/112 ip6 daddr ${s6}/112 accept" \
++          '^[[:space:]]*chain forward \{' \
++          "^[[:space:]]*iifname \"tun\\*\" ip6 saddr ${s6}/112 (ip6 daddr [^ ]+ drop|accept|drop)\$" || return 1
++      fi
++      nft -c -f "$OVPN_NFT" >/dev/null 2>&1 || { warn "nftables rejected the edited $OVPN_NFT."; return 1; }
++      # reload ONLY the installer's tables (a full nftables reload would also flush UFW/Docker rules)
++      local t; for t in "inet openvpn" "ip openvpn-nat" "ip6 openvpn-nat"; do
++        # shellcheck disable=SC2086  # word-split on purpose: "<family> <table>"
++        nft delete table $t 2>/dev/null || true; done
++      nft -f "$OVPN_NFT" || { warn "Loading $OVPN_NFT failed."; return 1; }
++      ;;
++    firewalld)
++      firewall-cmd -q --permanent --zone=openvpn-install "--$([[ $want == on ]] && echo add || echo remove)-forward" 2>/dev/null || true
++      firewall-cmd -q --reload || { warn "firewalld reload failed."; return 1; }
++      ;;
++    *) warn "Unknown firewall backend '$be' — firewall left unchanged."; return 1 ;;
++  esac
++}
++ovpn_c2c_set() { # ovpn_c2c_set on|off -> 0 when applied and OpenVPN is running again
++  local want=$1 bk f
++  bk="$STATE_DIR/c2c-backup-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$bk"; chmod 700 "$bk"
++  for f in "$OVPN_CONF" "$OVPN_MANIFEST" "$OVPN_IPT_ADD" "$OVPN_NFT" "$OVPN_SYSCTL"; do
++    if [[ -f "$f" ]]; then cp -p "$f" "$bk/${f##*/}"; fi
++  done
++  # 1. server.conf
++  if [[ "$want" == on ]]; then
++    grep -Eq '^[[:space:]]*client-to-client[[:space:]]*$' "$OVPN_CONF" || echo "client-to-client" >> "$OVPN_CONF"
++  else
++    sed -i -E '/^[[:space:]]*client-to-client[[:space:]]*$/d' "$OVPN_CONF"
++  fi
++  # 2. the installer's policy manifest (its uninstaller reads it)
++  [[ -f "$OVPN_MANIFEST" ]] && env_put "$OVPN_MANIFEST" CLIENT_TO_CLIENT "$([[ $want == on ]] && echo y || echo n)"
++  # 3. kernel forwarding is needed for device-to-device traffic (kept on when switching OFF: other traffic may need it)
++  if [[ "$want" == on ]]; then
++    if [[ -n "$(ovpn_subnet4)" ]] && ! grep -q '^net.ipv4.ip_forward=1' "$OVPN_SYSCTL" 2>/dev/null; then
++      echo 'net.ipv4.ip_forward=1' >> "$OVPN_SYSCTL"; sysctl -q -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
++    fi
++    if [[ -n "$(ovpn_subnet6)" ]] && ! grep -q '^net.ipv6.conf.all.forwarding=1' "$OVPN_SYSCTL" 2>/dev/null; then
++      echo 'net.ipv6.conf.all.forwarding=1' >> "$OVPN_SYSCTL"; sysctl -q -w net.ipv6.conf.all.forwarding=1 >/dev/null 2>&1 || true
++    fi
++  fi
++  # 4. firewall + restart; any failure restores the previous files
++  if ovpn_c2c_firewall "$want" && systemctl restart openvpn-server@server \
++     && systemctl is-active --quiet openvpn-server@server; then
++    rm -rf "$bk"; return 0
++  fi
++  warn "Switching failed — restoring the previous configuration (backup: $bk)."
++  local saved
++  for f in "$OVPN_CONF" "$OVPN_MANIFEST" "$OVPN_IPT_ADD" "$OVPN_NFT" "$OVPN_SYSCTL"; do
++    saved="$bk/${f##*/}"
++    if [[ -f "$saved" ]]; then cat "$saved" > "$f"; fi
++  done
++  ovpn_c2c_firewall "$([[ $want == on ]] && echo off || echo on)" >/dev/null 2>&1 || true
++  systemctl restart openvpn-server@server || true
++  return 1
++}
++
++#--- Menu entry (both VPNs) ------------------------------------------------------
++vpn_c2c_toggle() {
++  local kind cur new ok
++  kind=$(vpn_kind); [[ "$kind" != none ]] || { warn "No VPN is installed."; return 0; }
++  cur=$(vpn_c2c_state); [[ "$cur" == on ]] && new=off || new=on
++  title "$(vpn_name) — client-to-client traffic"
++  echo -e "  Now: ${c_w}$([[ $cur == on ]] && echo ON || echo OFF)${c_0} — $(c2c_label "$cur")"
++  note "ON : VPN devices can reach each other by VPN IP (file shares, RDP/SSH between devices, games)."
++  note "OFF: each device reaches only this server and the internet — a lost or infected device"
++  note "     cannot touch the others (recommended unless you need device-to-device access)."
++  note "Either way, every device can still reach this server (e.g. SSH on $(vpn_gw))."
++  [[ "$kind" == openvpn ]] && warn "OpenVPN restarts to apply this: connected devices drop for a few seconds and reconnect by themselves."
++  if [[ "$kind" == wireguard && "$cur" == off ]] && ! wg_c2c_live_blocked; then
++    warn "Saved as OFF, but the blocking rule is missing from the running firewall right now."
++    local r; choose r "Client-to-client traffic:" "Back" "Re-apply OFF (repair the firewall rule)" "Turn ON"
++    case $r in 1) new=off ;; 2) new=on ;; *) return 0 ;; esac
++  else
++    ask_yn ok "Turn client-to-client traffic $([[ $new == on ]] && echo ON || echo OFF) now?" "no"
++    [[ "$ok" == yes ]] || return 0
++  fi
++  if [[ "$kind" == wireguard ]]; then wg_c2c_set "$new" && ok=yes || ok=no
++  else ovpn_c2c_set "$new" && ok=yes || ok=no; fi
++  if [[ "$ok" == yes ]]; then
++    log "Client-to-client traffic is now $([[ $new == on ]] && echo ON || echo OFF) — $(c2c_label "$new")."
++    audit "VPN c2c $kind $cur->$new"
++  else
++    warn "Could not switch client-to-client traffic — it is still $([[ $(vpn_c2c_state) == on ]] && echo ON || echo OFF)."
++    audit "VPN c2c $kind $cur->$new FAILED"
++  fi
++}
++
+ #=== SSH → VPN-only lockdown ====================================================
+ opt_lockdown() {
+   hdr "Restrict SSH to VPN clients only"
+@@ -1976,8 +2262,8 @@
+   title "Status & paths summary"
+   local wgline f2bline
+   case $(vpn_kind) in
+-    wireguard) wgline="WireGuard (udp/$(wg_port), $(wg_clients | wc -l) clients, $(systemctl is-active wg-quick@wg0 2>/dev/null || true))" ;;
+-    openvpn)   wgline="OpenVPN ($(ovpn_proto)/$(ovpn_port), $(ovpn_clients | wc -l) clients, TLS $(ovpn_tls)+, $(systemctl is-active openvpn-server@server 2>/dev/null || true))" ;;
++    wireguard) wgline="WireGuard (udp/$(wg_port), $(wg_clients | wc -l) clients, $(systemctl is-active wg-quick@wg0 2>/dev/null || true), client-to-client $(wg_c2c_state | tr '[:lower:]' '[:upper:]'))" ;;
++    openvpn)   wgline="OpenVPN ($(ovpn_proto)/$(ovpn_port), $(ovpn_clients | wc -l) clients, TLS $(ovpn_tls)+, $(systemctl is-active openvpn-server@server 2>/dev/null || true), client-to-client $(ovpn_c2c_state | tr '[:lower:]' '[:upper:]'))" ;;
+     *)         wgline="not installed" ;;
+   esac
+   if is_f2b_ready; then f2bline="running ($(f2b_banned | wc -l) banned)"; else f2bline="not running"; fi
+@@ -2106,6 +2392,7 @@
+   [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]] && cdir=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+   while IFS= read -r n; do rm -f "/root/$n.conf" "$cdir/$n.conf"; done \
+     < <(grep '^# BEGIN_PEER' "$WG_CONF" 2>/dev/null | awk '{print $3}')
++  wg_c2c_cleanup                                    # our client-to-client rule/unit, if any
+   bash "$WG_SCRIPT" --uninstall -y || warn "hwdsl2 uninstall reported an issue — verify manually."
+   rm -f "$WG_SCRIPT"
+   [[ -n "$port" ]] && command -v ufw >/dev/null && { ufw delete allow "$port/udp" >/dev/null 2>&1 || true; }
+@@ -2261,7 +2548,7 @@
+ }
+ 
+ menu_vpn() {
+-  local r n
++  local r n c2c
+   while true; do
+     case $(vpn_kind) in
+       none)
+@@ -2272,24 +2559,28 @@
+           "OpenVPN — one .ovpn file per device; can run over TCP where UDP is blocked"
+         case $r in 1) wg_install ;; 2) ovpn_install ;; 0) return 0 ;; esac ;;
+       wireguard)
+-        title "WireGuard VPN — udp/$(wg_port), $(wg_clients | wc -l) client(s)"
++        c2c=$(wg_c2c_state)
++        title "WireGuard VPN — udp/$(wg_port), $(wg_clients | wc -l) client(s), client-to-client ${c2c^^}"
+         is_ovpn_installed && warn "OpenVPN is also installed on this server — remove WireGuard to manage it here."
+         choose r "WireGuard VPN:" "Back" \
+           "Add a client (shows its QR code)" "List clients" "Show QR code for a client" \
+-          "Remove a client" "Uninstall WireGuard"
++          "Remove a client" "Client-to-client traffic: ${c2c^^} — change" "Uninstall WireGuard"
+         case $r in
+           1) wg_add_client; pause ;;
+           2) wg_list_clients; pause ;;
+           3) if wg_pick_client n "show the QR code for"; then bash "$WG_SCRIPT" --showclientqr "$n" || true; fi; pause ;;
+           4) wg_remove_client; pause ;;
+-          5) rb_wireguard; pause ;;
++          5) vpn_c2c_toggle; pause ;;
++          6) rb_wireguard; pause ;;
+           0) return 0 ;;
+         esac ;;
+       openvpn)
+-        title "OpenVPN — $(ovpn_proto)/$(ovpn_port), $(ovpn_clients | wc -l) client(s), TLS $([[ $(ovpn_tls) == 1.3 ]] && echo "1.3 only" || echo "1.2+")"
++        c2c=$(ovpn_c2c_state)
++        title "OpenVPN — $(ovpn_proto)/$(ovpn_port), $(ovpn_clients | wc -l) client(s), TLS $([[ $(ovpn_tls) == 1.3 ]] && echo "1.3 only" || echo "1.2+"), client-to-client ${c2c^^}"
+         choose r "OpenVPN:" "Back" \
+           "Add a client" "List clients" "Connected clients now" "Disconnect a client now" \
+-          "Show a client's file again" "Renew a client certificate" "Revoke a client" "Uninstall OpenVPN"
++          "Show a client's file again" "Renew a client certificate" "Revoke a client" \
++          "Client-to-client traffic: ${c2c^^} — change" "Uninstall OpenVPN"
+         case $r in
+           1) ovpn_add_client; pause ;;
+           2) ovpn_cmd client list || true; echo "  Client files: $(ovpn_client_dir)/<client>.ovpn"; pause ;;
+@@ -2298,7 +2589,8 @@
+           5) if ovpn_pick_client n "show the file for"; then ovpn_show_file "$n"; fi; pause ;;
+           6) ovpn_renew_client; pause ;;
+           7) ovpn_revoke_client; pause ;;
+-          8) rb_openvpn; pause ;;
++          8) vpn_c2c_toggle; pause ;;
++          9) rb_openvpn; pause ;;
+           0) return 0 ;;
+         esac ;;
+     esac
