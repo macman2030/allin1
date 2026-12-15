@@ -62,13 +62,10 @@ A suggested order for a new server:
 |---|---|
 | `Allin1.V11.sh` | **Current version (V11.0).** Run this one. |
 | `Allin1 V11 User Guide.html` | How to use V11: menu tree, setup wizards, common jobs, safety checks, ports and paths, troubleshooting, and a searchable reference of all 182 manager functions. Download it and open it in a browser. |
-| `Allin1.V11-test-results.txt` | Results of the V11 test run (244 checks passed, 0 failed, Ubuntu 24.04 container, 14 Dec 2026). |
-| `Allin1.V11-tests.tar.gz` | The test scripts used for that run. |
-| `Allin1.V10.1-to-V11.diff` | Every change from V10.1 to V11. |
-| `Allin1.V10.1.sh` | Previous version (V10.1). |
-| `Allin1 V10 Field Guide.html` | Guide written for V10. |
 
 ## What the V11 tests did and did not cover
+
+V11 was tested on 14 Dec 2026 in an Ubuntu 24.04 container: 244 checks passed, 0 failed.
 
 Covered: syntax and static checks, OpenVPN firewall files for iptables, nftables and firewalld, WireGuard and OpenVPN client-to-client switching on a live (container) firewall, simulated reboot and repair, and a walk-through of the menus.
 
