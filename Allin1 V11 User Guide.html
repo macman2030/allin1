@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Allin1 V11 user guide</title>
+<meta name="claude:search" content="A user guide and function reference for the Allin1 V11 Bash server manager for Ubuntu 24.04: how to download and run it, the full menu tree, step-by-step workflows, files and ports, and a searchable list of every function. Styled like a dark terminal manual with a live menu preview. Also called a field guide, admin handbook or script documentation.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f3f5fb,#0a0e1b);--sf:light-dark(#fff,#111829);--rs:light-dark(#eef1f9,#172036);--ink:light-dark(#131a2e,#e5e9f7);--mu:light-dark(#576084,#99a2c2);--ln:light-dark(#dce1ee,#233150);
+--ac:light-dark(#0a86b4,#3fc4ee);--vi:light-dark(#6552cc,#a796ff);--pk:light-dark(#b8357f,#ff8fcf);--ok:light-dark(#188a4a,#4ade80);--wa:light-dark(#a76a10,#fbbf24);--bad:light-dark(#c0332f,#f87171);
+--tb:#0c1121;--tbar:#151c33;--tf:#d6ddf4;--td:#7b84a6;--cy:#38c8f2;--tv:#a898ff;--tp:#ff8ccf;--tg:#4fdc8b;--ty:#f7c948;--tgr:#8a92b0;
+--fd:"Space Grotesk",system-ui,sans-serif;--fb:"Inter",system-ui,-apple-system,sans-serif;--fm:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--fb);overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:72px}
+.w{max-width:1180px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-left))}
+h1,h2,h3{font-family:var(--fd);line-height:1.1;margin:0;letter-spacing:-.01em;text-wrap:balance}
+h1{font-size:clamp(2rem,5vw,3.2rem)}h2{font-size:clamp(1.6rem,3.4vw,2.3rem);margin-bottom:10px}h3{font-size:1.15rem;margin-bottom:6px}
+p{margin:0 0 10px}a{color:var(--ac)}
+code,kbd{font-family:var(--fm);font-size:.86em;background:var(--rs);border:1px solid var(--ln);border-radius:6px;padding:1px 6px}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--ln)}
+nav .scroll{display:flex;gap:4px;padding:8px 0;white-space:nowrap}
+nav a{padding:8px 12px;border-radius:99px;text-decoration:none;color:var(--mu);font-weight:500;font-size:.92rem}
+nav a:hover{background:var(--rs);color:var(--ink)}
+@media(max-width:900px){nav{position:static}}
+section{padding:56px 0 8px}
+.lead{font-size:1.1rem;color:var(--mu);max-width:68ch}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:36px;align-items:center;padding:44px 0 24px}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.hero h1 b{color:var(--ac);font-weight:700}
+.run{display:flex;gap:8px;align-items:center;background:var(--tb);color:var(--tf);border-radius:12px;padding:10px 10px 10px 16px;margin:18px 0 12px;font-family:var(--fm);font-size:.92rem}
+.run span{flex:1;overflow-x:auto;white-space:nowrap}
+.run .p{color:var(--tg)}
+button{font:600 .85rem var(--fb);border:1px solid var(--ln);background:var(--sf);color:var(--ink);border-radius:9px;padding:0 14px;min-height:40px;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.run button{background:#1d2643;color:var(--tf);border-color:#2b375e}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:.85rem;border:1px solid var(--ln);background:var(--sf);border-radius:99px;padding:4px 12px;color:var(--mu)}
+.chip b{color:var(--ink);font-weight:600}
+.term{background:var(--tb);color:var(--tf);border-radius:16px;overflow:hidden;box-shadow:0 24px 60px -24px rgba(10,20,60,.55);border:1px solid #1f2949}
+.term .bar{background:var(--tbar);display:flex;align-items:center;gap:7px;padding:10px 14px;font:.78rem var(--fm);color:var(--td)}
+.term .bar i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.term .bar i+i{background:#febc2e}.term .bar i+i+i{background:#28c840}
+.term .bar span{margin-left:8px}
+.term pre{margin:0;padding:16px 18px 18px;font:13px/1.55 var(--fm);white-space:pre}
+.term .tabs{display:flex;gap:6px;padding:0 14px 10px;background:var(--tbar)}
+.term .tabs button{background:transparent;color:var(--td);border-color:#2b375e;min-height:32px;font-size:.78rem}
+.term .tabs button[aria-pressed=true]{background:#24305a;color:var(--tf)}
+.c{color:var(--cy)}.v{color:var(--tv)}.k{color:var(--tp)}.g{color:var(--tg)}.y{color:var(--ty)}.d{color:var(--tgr)}.bb{font-weight:600;color:#fff}
+.small{font-size:.82rem;color:var(--mu)}
+.new{background:color-mix(in srgb,var(--pk) 10%,var(--sf));border:1px solid color-mix(in srgb,var(--pk) 35%,var(--ln));border-radius:16px;padding:22px}
+.tag{display:inline-block;font:600 .72rem var(--fb);background:var(--pk);color:#fff;border-radius:6px;padding:2px 7px;vertical-align:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+.card{background:var(--sf);border:1px solid var(--ln);border-radius:14px;padding:18px}
+.card ul,.card ol{margin:6px 0 0;padding-left:20px}.card li{margin:3px 0}
+.tree{background:var(--sf);border:1px solid var(--ln);border-radius:14px;padding:6px 0}
+.tree details{border-top:1px solid var(--ln)}.tree details:first-child{border-top:0}
+.tree summary{cursor:pointer;padding:14px 18px;display:flex;gap:12px;align-items:baseline;list-style:none;min-height:44px}
+.tree summary::-webkit-details-marker{display:none}
+.tree summary .n{font:700 1.1rem var(--fm);color:var(--ac);width:1.4em}
+.tree summary h3{margin:0}.tree summary .s{color:var(--mu);font-size:.9rem;margin-left:auto;text-align:right}
+.tree .body{padding:0 18px 16px 52px}
+.tree ol{margin:0;padding:0;list-style:none}
+.tree li{padding:7px 0;border-top:1px dashed var(--ln);display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:6px}
+.tree li:first-child{border-top:0}
+.tree li>b{font-family:var(--fm);color:var(--vi)}
+.tree li em{font-style:normal;font-weight:600}
+.tree .sub{margin:6px 0 0;padding-left:14px;border-left:2px solid var(--ln);font-size:.92rem;color:var(--mu)}
+.hl{background:color-mix(in srgb,var(--pk) 9%,transparent);border-radius:8px}
+.steps{counter-reset:s;list-style:none;padding:0;margin:8px 0 0}
+.steps li{counter-increment:s;position:relative;padding:4px 0 4px 34px}
+.steps li::before{content:counter(s);position:absolute;left:0;top:5px;width:24px;height:24px;border-radius:50%;background:var(--ac);color:#fff;font:700 .78rem/24px var(--fm);text-align:center}
+.path{font-family:var(--fm);font-size:.85rem;color:var(--vi)}
+table{border-collapse:collapse;width:100%;background:var(--sf);border:1px solid var(--ln);border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:9px 12px;border-top:1px solid var(--ln);vertical-align:top;font-size:.93rem}
+th{background:var(--rs);font-weight:600;border-top:0}
+td code{font-size:.8rem}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.tools input{font:16px var(--fb);padding:9px 12px;border:1px solid var(--ln);border-radius:10px;background:var(--sf);color:var(--ink);min-height:44px;flex:1 1 240px}
+.flt{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.flt button{min-height:36px;font-weight:500;font-size:.82rem}
+.flt button[aria-pressed=true]{background:var(--ac);color:#fff;border-color:var(--ac)}
+#fn td:nth-child(1){font-family:var(--fm);font-size:.84rem;white-space:nowrap}
+#fn td:nth-child(2){font-family:var(--fm);font-size:.8rem;color:var(--mu)}
+#fn tr.grp td{background:var(--rs);font:600 .9rem var(--fb);color:var(--ink)}
+.ok{color:var(--ok)}.no{color:var(--bad)}.wa{color:var(--wa)}
+.faq details{background:var(--sf);border:1px solid var(--ln);border-radius:12px;margin-bottom:8px}
+.faq summary{cursor:pointer;padding:12px 16px;font-weight:600;min-height:44px}
+.faq .b{padding:0 16px 14px}
+pre.cmd{background:var(--tb);color:var(--tf);border-radius:10px;padding:12px 14px;font:13px/1.5 var(--fm);position:relative;margin:8px 0}
+.cp{position:absolute;top:6px;right:6px;min-height:32px;background:#1d2643;color:var(--tf);border-color:#2b375e;font-size:.75rem}
+dl.ab{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0}
+dl.ab dt{font-family:var(--fm);font-weight:600}dl.ab dd{margin:0;color:var(--mu)}
+footer{padding:40px 0;color:var(--mu);font-size:.85rem}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600;color:var(--mu)}.stack td:empty{display:none}.tree .body{padding-left:18px}.tree summary .s{display:none}dl.ab{grid-template-columns:minmax(0,1fr)}dl.ab dd{margin-bottom:6px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<nav><div class="w scroll">
+<a href="#start">Start</a><a href="#new">New in V11</a><a href="#menus">Menu tree</a><a href="#wizards">Install wizards</a><a href="#jobs">Workflows</a><a href="#guards">Guard rails</a><a href="#files">Files &amp; ports</a><a href="#functions">Functions</a><a href="#tests">Tests</a><a href="#help">Troubleshooting</a><a href="#abbr">Abbreviations</a>
+</div></nav>
+
+<header class="w hero" id="start">
+<div>
+<p class="small">Allin1 V11.0 · internal name jitsi-wg-manager.sh · Ubuntu 24.04 LTS (Long-Term Support)</p>
+<h1>Run your private server from <b>one menu</b>.</h1>
+<p class="lead" style="margin-top:14px">Allin1 is one Bash script that installs and manages Jitsi Meet video calls, ownCloud Infinite Scale file sharing, a WireGuard or OpenVPN VPN (Virtual Private Network), and the hardening around them. Every action is a numbered menu choice, and every risky step asks first. V11 adds a switch for VPN client-to-client traffic.</p>
+<div class="run"><span><span class="p">$</span> sudo bash Allin1.V11.sh</span><button data-copy="sudo bash Allin1.V11.sh">Copy</button></div>
+<div class="chips">
+<span class="chip"><b>root</b> + a terminal (TTY, teletypewriter)</span>
+<span class="chip"><b>--force-os</b> run on another OS (Operating System)</span>
+<span class="chip"><b>--help</b> usage line</span>
+<span class="chip"><b>NO_COLOR=1</b> plain output</span>
+<span class="chip"><b>Enter</b> = default or back</span>
+</div>
+</div>
+<div class="term" aria-label="Terminal preview of the Allin1 menus">
+<div class="bar"><i></i><i></i><i></i><span id="tt">root@server — Allin1.V11.sh</span></div>
+<div class="tabs" role="group" aria-label="Choose a screen"><button aria-pressed="true" data-s="0">Main menu</button><button aria-pressed="false" data-s="1">WireGuard</button><button aria-pressed="false" data-s="2">Client-to-client</button></div>
+<pre id="scr"></pre>
+</div>
+</header>
+<p class="w small">The terminal shows sample values (host name, ports, client counts). The menu wording is copied from the V11 script.</p>
+
+<section class="w" id="get">
+<h2>Download and run it</h2>
+<div class="grid">
+<div class="card"><h3>Before you start</h3><ul>
+<li>A fresh server with <b>Ubuntu 24.04 LTS</b>. Any other system stops at start unless you add <code>--force-os</code>.</li>
+<li>You run it as <b>root</b> (with <code>sudo</code>) in an <b>interactive terminal</b>. It refuses to run through a pipe or cron.</li>
+<li>For Let's Encrypt certificates, the domain's DNS (Domain Name System) record must already point to the server.</li>
+<li>ownCloud needs at least 2 GB RAM (Random Access Memory) to start the wizard; it warns below 4 GB.</li>
+<li>Internet access to github.com, api.github.com and Docker's download sites during installs.</li>
+</ul></div>
+<div class="card"><h3>Get the script</h3>
+<p>From the public GitHub repository <code>macman2030/allin1</code>, branch main:</p>
+<pre class="cmd">curl -fsSLO https://raw.githubusercontent.com/macman2030/allin1/main/Allin1.V11.sh
+sudo bash Allin1.V11.sh<button class="cp" data-copy="curl -fsSLO https://raw.githubusercontent.com/macman2030/allin1/main/Allin1.V11.sh
+sudo bash Allin1.V11.sh">Copy</button></pre>
+<p>Or copy it from your computer with <code>scp Allin1.V11.sh user@server:~</code> and run it the same way.</p></div>
+<div class="card"><h3>Start options</h3><ul>
+<li><code>--force-os</code> continues on a system other than Ubuntu 24.04, with a warning.</li>
+<li><code>--help</code> or <code>-h</code> prints the usage line and exits.</li>
+<li><code>NO_COLOR=1 sudo -E bash Allin1.V11.sh</code> gives plain text with no colours or animation.</li>
+<li>Any other option stops with "Unknown option".</li>
+</ul>
+<p class="small">Each start checks root, the terminal and the OS, creates its state and report folders, and unpacks the two embedded VPN installers to <code>/opt</code>.</p></div>
+</div>
+</section>
+
+<section class="w" id="new">
+<div class="new">
+<h2><span class="tag">New in V11</span> Client-to-client traffic on or off</h2>
+<p class="lead">Choose whether devices on the VPN can reach each other by VPN IP (Internet Protocol) address. Either way every device still reaches the server and the internet.</p>
+<div class="grid" style="margin-top:14px">
+<div class="card"><h3>ON</h3><p>Devices reach each other: file shares, RDP (Remote Desktop Protocol) or SSH (Secure Shell) between devices, games.</p></div>
+<div class="card"><h3>OFF (recommended)</h3><p>Each device reaches only the server and the internet, so a lost or infected device cannot touch the others.</p></div>
+<div class="card"><h3>Where to set it</h3><ul>
+<li>Asked during VPN install, default <b>No</b> (OFF).</li>
+<li>WireGuard menu item <b>5</b>; OpenVPN menu item <b>8</b>.</li>
+<li>Shown in the VPN menu title and in System → Status.</li></ul></div>
+<div class="card"><h3>Existing servers</h3><p>A VPN installed with V10 is not changed by upgrading the script. WireGuard servers stay ON (the installer's default) and OpenVPN servers keep their install-time setting until you use the switch.</p></div>
+</div>
+<div class="grid" style="margin-top:14px">
+<div class="card"><h3>How WireGuard does it</h3><p>OFF adds one rule that rejects wg0-to-wg0 traffic. Without firewalld it lives in its own systemd service, <code>wg-c2c-isolation.service</code>, tied to WireGuard's firewall service so the rule stays on top after reboots and client changes. With firewalld it is a permanent direct rule. The switch then checks the running firewall, and the menu offers a repair if the rule goes missing.</p></div>
+<div class="card"><h3>How OpenVPN does it</h3><p>The switch edits <code>client-to-client</code> in <code>server.conf</code>, the installer's own firewall file (iptables, nftables or firewalld) and its settings record, then restarts OpenVPN. Connected devices drop for a few seconds and reconnect. If any step fails, the old files are restored from a backup in <code>/var/lib/jitsi-wg-manager/c2c-backup-…</code>.</p></div>
+</div>
+</div>
+</section>
+
+<section class="w" id="menus">
+<h2>The full menu tree</h2>
+<p class="lead">Type a number and press Enter. 0 or a bare Enter goes back. Inside each area you only see actions that make sense now: an uninstalled app shows just its install wizard.</p>
+<div class="tree" id="tree"></div>
+</section>
+
+<section class="w" id="wizards">
+<h2>What each install wizard asks</h2>
+<p class="lead">Every wizard ends with a review box and three choices: proceed, edit answers, or cancel. Nothing changes before you confirm.</p>
+<div class="grid" id="wz"></div>
+</section>
+
+<section class="w" id="jobs">
+<h2>Common jobs, step by step</h2>
+<p class="lead">Menu paths are written as main menu number → item.</p>
+<div class="grid" id="rc"></div>
+</section>
+
+<section class="w" id="guards">
+<h2>What the manager refuses to do</h2>
+<p class="lead">Lock-out and data loss are the two ways a server manager can hurt you. These checks run on their own.</p>
+<div class="grid" id="gr"></div>
+</section>
+
+<section class="w" id="files">
+<h2>Ports, networks and files</h2>
+<table class="stack"><thead><tr><th>Component</th><th>Firewall ports opened</th><th>Network</th><th>Main files</th></tr></thead><tbody id="pt"></tbody></table>
+<h3 style="margin-top:26px">The manager's own records</h3>
+<table class="stack"><thead><tr><th>Path</th><th>What it holds</th></tr></thead><tbody>
+<tr><td><code>/var/log/jitsi-wg-manager.log</code></td><td>Every action and audit line (root-only).</td></tr>
+<tr><td><code>/root/jitsi-reports/</code></td><td>A report for each install and security change, named like <code>jitsi-install-20261215-101500.txt</code>. Holds generated passwords.</td></tr>
+<tr><td><code>/var/lib/jitsi-wg-manager/</code></td><td>State: hardening marker, <code>openvpn.state</code>, certificate backups (<code>cert-backup</code>, <code>ocis-cert-backup</code>), client-to-client backups after a failed switch.</td></tr>
+<tr><td><code>/opt/wireguard-install.sh</code>, <code>/opt/openvpn-install.sh</code></td><td>Embedded installers, rewritten at each start if they differ.</td></tr>
+</tbody></table>
+</section>
+
+<section class="w" id="functions">
+<h2>Function reference</h2>
+<p class="lead">All 182 functions of the manager part of V11 (lines 1 to 2,706), in file order: 181 top-level functions plus <code>set_env</code>, which is defined inside the Jitsi installer. Line numbers are where each one starts in <code>Allin1.V11.sh</code>.</p>
+<div class="tools"><input id="q" type="search" placeholder="Search a name or what it does" aria-label="Search functions"><span class="small" id="cnt"></span></div>
+<div class="flt" id="flt"></div>
+<div class="scroll"><table id="fn"><thead><tr><th>Function</th><th>Line</th><th>What it does</th></tr></thead><tbody id="fb"></tbody></table></div>
+<div class="card" style="margin-top:14px"><h3>Embedded third-party installers</h3>
+<p>Two open-source installers are stored at the end of the script and unpacked at each start. Allin1 calls them, but they are not its own code.</p>
+<table class="stack"><thead><tr><th>Installer</th><th>Starts at line</th><th>Functions</th><th>Entry point</th></tr></thead><tbody>
+<tr><td>WireGuard, hwdsl2/wireguard-install (MIT License)</td><td>2,707</td><td>80</td><td><code>wgsetup</code>; called with <code>--addclient</code>, <code>--removeclient</code>, <code>--showclientqr</code>, <code>--uninstall</code></td></tr>
+<tr><td>OpenVPN, angristan/openvpn-install</td><td>4,247</td><td>118</td><td><code>parse_args</code>; called as <code>install</code>, <code>client add|renew|revoke|list</code>, <code>uninstall</code></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="w" id="tests">
+<h2>What V11's tests covered, and what they did not</h2>
+<p class="lead">The test run on 14 December 2026 passed 244 of 244 checks in an Ubuntu 24.04 container.</p>
+<div class="grid">
+<div class="card"><h3 class="ok">Covered</h3><ul>
+<li>Syntax check and shellcheck (no new findings); both embedded installers byte-identical to V10.1.</li>
+<li>OpenVPN firewall files matched the installer's own output in 72 combinations (iptables and nftables, IPv4, IPv6 and both).</li>
+<li>Switch logic on iptables, nftables and firewalld, including restore after a failed switch.</li>
+<li>Live WireGuard traffic with FORWARD policy ACCEPT and DROP, a simulated reboot, and repair after the rule was flushed.</li>
+<li>Live OpenVPN traffic between two clients, ON and OFF.</li>
+<li>Menu walk-through for both VPN menus.</li>
+</ul></div>
+<div class="card"><h3 class="wa">Not covered</h3><ul>
+<li>IPv6 traffic: the test kernel had no IPv6, so IPv6 rules were checked but not traffic.</li>
+<li>A real WireGuard kernel module on a real server.</li>
+<li>Real systemd and firewalld (they were simulated).</li>
+<li>Full end-to-end installer runs of Jitsi, ownCloud, WireGuard or OpenVPN.</li>
+</ul>
+<p class="small">The IPv6 gap is stated in the test results file. The other three come from the notes of the session that built V11.</p></div>
+</div>
+</section>
+
+<section class="w faq" id="help">
+<h2>When something goes wrong</h2>
+<div id="fq"></div>
+</section>
+
+<section class="w" id="abbr">
+<h2>Abbreviations</h2>
+<div class="card"><dl class="ab" id="ab"></dl></div>
+</section>
+
+<footer class="w">Built from <code>Allin1.V11.sh</code> at commit 18b3e42 on main of github.com/macman2030/allin1 (9,438 lines, MGR_VERSION 11.0). Descriptions follow the script's own code and messages.</footer>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* terminal screens (sample values) */
+const SCR=[
+`  <span class="v">╭──────────────────────────────────────────────────╮</span>
+  <span class="v">│</span><span class="c bb"> ◆ SERVER MANAGER  v11.0</span>          <span class="d">server · 14:05 </span><span class="v">│</span>
+  <span class="v">╰──────────────────────────────────────────────────╯</span>
+   <span class="c">1</span> <span class="k">▸</span> Jitsi Meet         <span class="g">● running</span>
+   <span class="c">2</span> <span class="k">▸</span> ownCloud           <span class="d">○ not installed</span>
+   <span class="c">3</span> <span class="k">▸</span> VPN                <span class="g">● WireGuard udp/51820, 3 client(s)</span>
+   <span class="c">4</span> <span class="k">▸</span> Server security    <span class="g">●</span> hardening  <span class="g">●</span> fail2ban  <span class="d">○</span> lockdown
+   <span class="c">5</span> <span class="k">▸</span> System             <span class="d">web ports:</span> Jitsi Meet
+   <span class="d">0 ▸ Exit</span>
+  <span class="d">┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄</span>
+  <span class="k">❯</span> Select <span class="d">[0]</span>: <span class="y">3</span>`,
+`<span class="c">━━ ◆ </span><span class="bb">WireGuard VPN — udp/51820, 3 client(s), client-to-client ON</span>
+
+  <span class="bb">WireGuard VPN:</span>
+    <span class="c">1)</span> Add a client (shows its QR code)
+    <span class="c">2)</span> List clients
+    <span class="c">3)</span> Show QR code for a client
+    <span class="c">4)</span> Remove a client
+    <span class="c">5)</span> <span class="k">Client-to-client traffic: ON — change</span>
+    <span class="c">6)</span> Uninstall WireGuard
+    <span class="d">0) Back</span>
+  <span class="k">❯</span> Select <span class="d">[0]</span>: <span class="y">5</span>`,
+`<span class="c">━━ ◆ </span><span class="bb">WireGuard — client-to-client traffic</span>
+  Now: <span class="bb">ON</span> — devices can reach each other
+   <span class="c">i</span> ON : VPN devices can reach each other by VPN IP
+         (file shares, RDP/SSH between devices, games).
+   <span class="c">i</span> OFF: each device reaches only this server and the
+         internet — a lost or infected device cannot touch
+         the others (recommended unless you need it).
+   <span class="c">i</span> Either way, every device can still reach this
+         server (e.g. SSH on 10.7.0.1).
+
+  <span class="bb">Turn client-to-client traffic OFF now?</span>
+    <span class="g">1)</span> Yes
+    <span class="r" style="color:#ff6b6b">2)</span> No <span class="d">← default</span>
+  <span class="k">❯</span> Select <span class="d">[2]</span>: <span class="y">1</span>
+<span class="g">[+]</span> Client-to-client traffic is now OFF — devices isolated from each other.`];
+const show=i=>{$('#scr').innerHTML=SCR[i];document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s==i))};
+show(0);
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>show(+b.dataset.s));
+
+/* menu tree */
+const TREE=[
+{n:1,t:"Jitsi Meet",s:"video meetings",pre:"Not installed: only <em>1 Install Jitsi Meet (guided wizard)</em>. Installed:",it:[
+[1,"Start / Stop Jitsi Meet (data kept)","Stop takes the containers fully down, so they stay down after a reboot. Start first checks ports 80/443 when Jitsi uses Let's Encrypt."],
+[2,"Meeting settings (guests / lobby / name control)","Three yes/no questions, then applies them. Applying restarts the containers, so an active meeting disconnects briefly."],
+[3,"Users & admins","Every registered user can create rooms.","1 Add user/admin (Enter = random 20-character password) · 2 List users · 3 Change password (account kept) · 4 Remove user (warns if it is the last account)"],
+[4,"Info & upgrade command","Shows the upgrade command <code>cd /opt/jitsi/current &amp;&amp; docker compose pull &amp;&amp; docker compose up -d</code> and the install folders."],
+[5,"Uninstall Jitsi Meet","Removes containers, images, meeting data, accounts, settings and the session-erase timer. TLS (Transport Layer Security) certificates are backed up first."]]},
+{n:2,t:"ownCloud",s:"files and web office",pre:"Not installed: only <em>1 Install ownCloud (guided wizard)</em>. Installed:",it:[
+[1,"Start / Stop ownCloud (data kept)","Start goes through the port 80/443 check."],
+[2,"Reset admin password","Shuts ownCloud down, runs ownCloud's own reset tool (you type the new password), then starts it again if it was running."],
+[3,"Verify office isolation (no internet access)","Checks that Collabora sits only on internal Docker networks and that a live outbound connection from inside it fails."],
+[4,"Info, URLs & logs","URL, release, office, search, antivirus, data place, certificate and container state.","Logs: 1 ownCloud log (last 40 lines) · 2 Traefik log for certificate issues (last 40 lines)"],
+[5,"Update (current release line)","Moves to the newest release of the same line (for example 8.x), or re-pulls Traefik, Collabora and Tika images. A newer line is only noted; that upgrade is manual."],
+[6,"Uninstall ownCloud","Choose: remove the app and keep user files and accounts for a reinstall, or delete everything (you must type ROLLBACK)."]]},
+{n:3,t:"VPN",s:"WireGuard or OpenVPN, one at a time",pre:"Not installed: <em>1 WireGuard</em> (faster, phones set up by QR (Quick Response) code, recommended) or <em>2 OpenVPN</em> (one .ovpn file per device, can run over TCP where UDP is blocked). To switch later, uninstall the current one first.",it:[
+["W1","Add a client (shows its QR code)","Name up to 15 characters, then the device's DNS: Quad9, Cloudflare, AdGuard, Google or custom."],
+["W2","List clients","Numbered list and the folder holding the .conf files."],
+["W3","Show QR code for a client","Shows the QR code again for the phone app."],
+["W4","Remove a client","The device loses access at once. Warns if it is the last client while SSH is locked to the VPN."],
+["W5","Client-to-client traffic: ON/OFF — change","New in V11. Explains both states, asks, switches and checks the live firewall. If the OFF rule has gone missing, it offers a repair.",null,1],
+["W6","Uninstall WireGuard","Refused while SSH lockdown is active. Removes server, packages, firewall rules and client files."],
+["O1","Add a client","Name, certificate validity (30 to 3,650 days) and an optional password on the file. A generated password is shown once and not saved."],
+["O2","List clients","Valid clients from the certificate list, and where the files are."],
+["O3","Connected clients now","Live table: client, from address, VPN IP, since, data in and out."],
+["O4","Disconnect a client now","Drops the device now; its app can reconnect. Use Revoke to block it for good."],
+["O5","Show a client's file again","Path, a ready <code>scp</code> command to copy it to your computer, and optionally the file on screen."],
+["O6","Renew a client certificate","Issues a new file; the old one stops working at once."],
+["O7","Revoke a client","Blocks the device for good. Warns if it is the last client under lockdown."],
+["O8","Client-to-client traffic: ON/OFF — change","New in V11. OpenVPN restarts; devices reconnect by themselves. Restores the old files if anything fails.",null,1],
+["O9","Uninstall OpenVPN","Refused under lockdown. Removes server, packages, firewall rules, certificates and every .ovpn file in /root and /home/&lt;user&gt;. Keeps Unbound if it was there before."]]},
+{n:4,t:"Server security",s:"hardening, fail2ban, lockdown",it:[
+[1,"OS hardening (SSH, firewall, auto-updates, fail2ban)","Wizard: SSH port, root login, password login. Then updates, automatic security upgrades, SSH settings, fail2ban and the UFW (Uncomplicated Firewall) baseline."],
+[2,"Fail2ban — manage","Needs hardening first.","1 Status overview · 2 List banned IPs · 3 Unban an IP · 4 Ban an IP manually · 5 Whitelist management (add or remove) · 6 Adjust ban settings (bantime, findtime, maxretry) · 7 View recent fail2ban log · 8 Restart fail2ban service"],
+[3,"SSH VPN-only lockdown — apply","Needs a VPN and an active UFW. You confirm a tested VPN connection and type LOCKDOWN; SSH is then open only from the VPN subnet."],
+[4,"Undo OS hardening (restore Ubuntu defaults)","Stock SSH on port 22, fail2ban removed, UFW off and cleared, auto-upgrade setting removed."],
+[5,"Remove SSH VPN-only lockdown","Opens SSH publicly again on its current port."]]},
+{n:5,t:"System",s:"status and rollback",it:[
+[1,"Status & paths summary","One screen with the state of every part (including client-to-client) and every important path; also written to the log."],
+[2,"Remove Docker Engine (only when Jitsi and ownCloud are gone)","Deletes all images, containers and volumes, including any kept ownCloud data."],
+[3,"FULL ROLLBACK — server fresh as new","Removes lockdown, Jitsi, ownCloud with all files, the VPN, Docker and hardening, in a safe order. You type ROLLBACK; then it asks whether to delete its own log and reports."]]},
+{n:0,t:"Exit",s:"type OK",it:[["0","Exit","Shows where reports and the log are, then asks you to type OK."]]}];
+$('#tree').innerHTML=TREE.map((a,i)=>`<details${i==2?' open':''}><summary><span class="n">${a.n}</span><h3>${a.t}</h3><span class="s">${a.s}</span></summary><div class="body">${a.pre?`<p class="small">${a.pre}</p>`:''}${a.n==3?'<p class="small">W = WireGuard menu, O = OpenVPN menu. The number after the letter is what you type.</p>':''}<ol>${a.it.map(x=>`<li${x[4]?' class="hl"':''}><b>${x[0]}</b><div><em>${x[1]}</em>${x[4]?' <span class="tag">V11</span>':''}<div>${x[2]}</div>${x[3]?`<div class="sub">${x[3]}</div>`:''}</div></li>`).join('')}</ol></div></details>`).join('');
+
+/* wizards */
+const WZ=[
+["Jitsi Meet (1 → 1)",["Domain, as an FQDN (Fully Qualified Domain Name)","Let's Encrypt? Yes = trusted HTTPS on 80/443 plus an email; No = self-signed on 8443 for testing","Timezone (default UTC)","Admin user name and password (Enter = generated)","Allow guests to join rooms an admin opened?","Lobby on in every room?","Name control: names required and unique?","Session-erase every 30 minutes when idle?"],"Privacy preset always on: no third-party requests, no analytics, no recording or transcription, pre-join page, HTTPS redirect and HSTS (HTTP Strict Transport Security)."],
+["WireGuard (3 → 1)",["Allin1 asks: let devices reach each other? (default No)","Allin1 asks: start now?","The hwdsl2 installer then asks the server address, port (default 51820), first client name and client DNS"],"The first client's QR code is shown after the report. Network 10.7.0.0/24, server 10.7.0.1."],
+["OpenVPN (3 → 2)",["Address: public IP or a DNS name","Protocol: UDP (User Datagram Protocol, recommended) or TCP (Transmission Control Protocol)","Port: 443 if free, else 1194; ports used by SSH or Jitsi are refused","Client DNS: Unbound on this server (recommended), Quad9, Cloudflare, AdGuard, Google or custom","TLS 1.2 minimum (recommended) or 1.3 only","Server certificate days (30 to 3,650)","Client certificate days","First client name","Password on that client's file?","Let devices reach each other? (default No)"],"Fixed: ECDSA (Elliptic Curve Digital Signature Algorithm) P-256 certificates, tls-crypt-v2 key per client, AES-128-GCM (Advanced Encryption Standard, Galois/Counter Mode). Network 10.8.0.0/24, server 10.8.0.1."],
+["ownCloud (2 → 1)",["Domain (FQDN)","Email for certificate notices","Admin password (skipped when reusing kept data)","Web office: Collabora (own domain and console password) or none","Full-text search with Apache Tika?","Antivirus with ClamAV? (adds about 1 to 2 GB RAM)","Data in Docker volumes or a folder such as /srv/owncloud","Email notifications: off, or an SMTP (Simple Mail Transfer Protocol) server"],"Checks RAM first and asks whether to reuse or delete data from an earlier install. Demo users and the Traefik dashboard are off."],
+["OS hardening (4 → 1)",["SSH port (default 22)","Disable root SSH login? (default Yes)","Disable password login? Only offered when your login user has SSH keys"],"Also applies: system update, unattended security upgrades, SSH limits (3 tries, 30 s login time), fail2ban (ban 1 hour after 5 failures in 10 minutes, VPN subnets never banned) and UFW deny-incoming with the needed ports open."]];
+$('#wz').innerHTML=WZ.map(w=>`<div class="card"><h3>${w[0]}</h3><ol>${w[1].map(q=>`<li>${q}</li>`).join('')}</ol><p class="small" style="margin-top:8px">${w[2]}</p></div>`).join('');
+
+/* recipes */
+const RC=[
+["Set up a new private server",["4 → 1 OS hardening, so the firewall is on before anything else opens ports","3 → choose WireGuard (or OpenVPN), and answer the client-to-client question","Install the apps: 1 → Jitsi Meet and/or 2 → ownCloud (only one of them can hold ports 80/443 at a time)","Connect one device through the VPN and test it","4 → 3 SSH VPN-only lockdown, then type LOCKDOWN","5 → 1 Status to check everything"]],
+["Add a phone or laptop to the VPN",["3 → W1 Add a client, pick a DNS, scan the QR code with the WireGuard app","Or for OpenVPN: 3 → O1, then copy the .ovpn file with the scp command shown and import it in OpenVPN Connect"]],
+["Stop devices from reaching each other",["3 → W5 (WireGuard) or O8 (OpenVPN)","Read the ON/OFF explanation and choose Yes","Check the VPN menu title now shows OFF"]],
+["A device is lost or stolen",["OpenVPN: 3 → O4 to drop it now, then O7 Revoke to block it for good","WireGuard: 3 → W4 Remove a client","If SSH is locked to the VPN, make sure another VPN device still works first"]],
+["Give Jitsi a new user",["1 → 3 Users & admins → 1 Add user/admin","Press Enter for a generated password and save it; it is shown once"]],
+["Move between Jitsi and ownCloud on 80/443",["Start the one you want (1 → 1 or 2 → 1)","When asked, choose Stop the other one and continue; its data and settings are kept"]],
+["Change the SSH port while locked down",["4 → 1 OS hardening, choose Re-apply and enter the new port","The VPN-only rule moves to the new port before SSH does; reconnect through the VPN on the new port"]],
+["Switch from WireGuard to OpenVPN",["4 → 5 Remove SSH VPN-only lockdown","3 → Uninstall the current VPN","3 → install the other one and test a device","4 → 3 apply the lockdown again"]],
+["Start over from nothing",["5 → 3 FULL ROLLBACK and type ROLLBACK","Reconnect on SSH port 22 afterwards if you had moved it"]]];
+$('#rc').innerHTML=RC.map(r=>`<div class="card"><h3>${r[0]}</h3><ol class="steps">${r[1].map(s=>`<li>${s}</li>`).join('')}</ol></div>`).join('');
+
+/* guard rails */
+const GR=[
+["No VPN removal under lockdown","Uninstalling WireGuard or OpenVPN is refused while SSH only accepts VPN connections."],
+["Lockdown needs a tested VPN","You confirm a working VPN connection and type LOCKDOWN. Then it lists any rule that still lets anyone reach SSH."],
+["No self-ban","Fail2ban refuses to ban your own SSH address or anything in 10.7.0.x or 10.8.0.x."],
+["Keys before password-off","Password login is only offered for disabling when your login user already has SSH keys."],
+["SSH settings tested first","New SSH settings go through sshd -t. If the test fails they are discarded and SSH is left as it was."],
+["Last-account warnings","Removing the last Jitsi account, or the last VPN client under lockdown, warns first."],
+["Typed word for data loss","Deleting ownCloud data and the full rollback both need ROLLBACK typed."],
+["One web service on 80/443","Jitsi with Let's Encrypt and ownCloud never fight for the web ports; it asks before stopping one."],
+["Certificates survive reinstall","Let's Encrypt material is backed up on uninstall and reused for the same domain, which avoids Let's Encrypt rate limits."],
+["Client-to-client checked live (V11)","WireGuard: the switch checks the running firewall and offers a repair. OpenVPN: a failed switch restores the old files from a backup."]];
+$('#gr').innerHTML=GR.map(g=>`<div class="card"><h3>${g[0]}</h3><p>${g[1]}</p></div>`).join('');
+
+/* ports */
+const PT=[
+["Jitsi Meet (Let's Encrypt)","80/tcp · 443/tcp · 10000/udp","public","/opt/jitsi/current/.env · /opt/jitsi/.jitsi-meet-cfg/"],
+["Jitsi Meet (self-signed)","8443/tcp · 10000/udp","public","same as above"],
+["Session-erase","none","runs every 30 min","/usr/local/bin/jitsi-privacy-wipe.sh · jitsi-privacy-wipe.timer"],
+["ownCloud + Collabora","80/tcp · 443/tcp","Collabora on an internal-only network","/opt/ocis/ocis_full/.env · volumes ocis_full_ocis-data and -config"],
+["WireGuard","51820/udp by default (installer)","10.7.0.0/24 · server 10.7.0.1","/etc/wireguard/wg0.conf · ~/<client>.conf"],
+["WireGuard client-to-client OFF (V11)","none","rejects wg0 → wg0","/etc/systemd/system/wg-c2c-isolation.service (or a firewalld direct rule)"],
+["OpenVPN","443 or 1194, udp or tcp","10.8.0.0/24 · server 10.8.0.1","/etc/openvpn/server/server.conf · ~/<client>.ovpn · log /var/log/openvpn-install.log"],
+["SSH (hardened)","your chosen port/tcp","public, or VPN subnet only after lockdown","/etc/ssh/sshd_config.d/99-hardening.conf"],
+["Fail2ban","none","whitelists both VPN subnets","/etc/fail2ban/jail.local · /var/log/fail2ban.log"]];
+$('#pt').innerHTML=PT.map(r=>`<tr>${r.map((c,i)=>`<td>${i==3?c.split(' · ').map(p=>`<code>${esc(p)}</code>`).join(' '):esc(c)}</td>`).join('')}</tr>`).join('');
+
+/* faq */
+const FQ=[
+["I locked myself out of SSH after the lockdown",`Open your hosting provider's web console (it does not use SSH) and run the line below, with your SSH port in place of 22. Then use Server security → Remove SSH VPN-only lockdown, fix the VPN, and apply the lockdown again.<pre class="cmd">ufw allow 22/tcp &amp;&amp; ufw reload<button class="cp" data-copy="ufw allow 22/tcp &amp;&amp; ufw reload">Copy</button></pre>`],
+["The client-to-client switch says the rule is missing","WireGuard only. The setting is saved as OFF but the blocking rule is not in the running firewall (for example after someone flushed iptables). Choose Re-apply OFF in the same screen."],
+["\"Could not switch client-to-client traffic\"","Nothing changed: the old state is kept. For OpenVPN the previous files were restored, and a copy stays in /var/lib/jitsi-wg-manager/c2c-backup-&lt;date&gt;. Check systemctl status openvpn-server@server and the manager log."],
+["Let's Encrypt certificate is not trusted yet","Check that the domain's DNS record points to this server and that port 80 is reachable. For ownCloud, open 2 → 4 Info, URLs &amp; logs → Traefik log."],
+["\"Ports 80/443 are used by …, which this tool does not manage\"","Another program (often nginx or Apache) holds the web ports. Stop or reconfigure it, then retry. If OpenVPN uses TCP 443, reinstall OpenVPN on UDP or port 1194."],
+["\"Interactive menu needs a terminal (TTY)\"","The manager only runs interactively. Start it from a normal SSH session (use ssh -t when chaining commands), never through a pipe or cron."],
+["Colours or box lines look garbled","Your terminal lacks 256 colours or UTF-8. Run NO_COLOR=1 sudo -E bash Allin1.V11.sh. Piped or logged output is always plain."],
+["Where is the record of what was done?","Every action goes to /var/log/jitsi-wg-manager.log, and every install or security change saves a report in /root/jitsi-reports/ (root-only). System → Status shows all paths."]];
+$('#fq').innerHTML=FQ.map(f=>`<details><summary>${f[0]}</summary><div class="b">${f[1]}</div></details>`).join('');
+
+/* abbreviations */
+const AB=[["ACME","Automatic Certificate Management Environment (how Let's Encrypt checks a domain)"],["AES-GCM","Advanced Encryption Standard, Galois/Counter Mode"],["AV","Antivirus"],["DCO","Data Channel Offload (OpenVPN kernel speed-up)"],["DNS","Domain Name System"],["ECDSA","Elliptic Curve Digital Signature Algorithm"],["FQDN","Fully Qualified Domain Name, such as meet.example.com"],["HSTS","HTTP Strict Transport Security"],["HTTP(S)","Hypertext Transfer Protocol (Secure)"],["IP, IPv4, IPv6","Internet Protocol, versions 4 and 6"],["JVB","Jitsi Videobridge, the media server on 10000/udp"],["LTS","Long-Term Support"],["MUC","Multi-User Chat (Prosody's meeting rooms)"],["oCIS","ownCloud Infinite Scale"],["OS","Operating System"],["QR code","Quick Response code"],["RAM","Random Access Memory"],["RDP","Remote Desktop Protocol"],["SMTP","Simple Mail Transfer Protocol"],["SSH","Secure Shell"],["TCP","Transmission Control Protocol"],["TLS","Transport Layer Security"],["TTY","Teletypewriter, meaning an interactive terminal"],["UDP","User Datagram Protocol"],["UFW","Uncomplicated Firewall"],["VPN","Virtual Private Network"],["XMPP","Extensible Messaging and Presence Protocol (Prosody, Jitsi's chat server)"]];
+$('#ab').innerHTML=AB.map(a=>`<dt>${a[0]}</dt><dd>${a[1]}</dd>`).join('');
+
+/* functions */
+const FN=[["Helpers", "log", 55, "Prints a green [+] message and appends it to the manager log."], ["Helpers", "warn", 56, "Prints a yellow [!] warning and appends it to the log."], ["Helpers", "die", 57, "Prints a red [x] error, logs it and exits the script."], ["Helpers", "ui_rule", 58, "Draws a horizontal line of N characters for menu boxes."], ["Helpers", "hdr", 59, "Section header: styled on screen, written as \"==== text ====\" in the log."], ["Helpers", "title", 63, "Screen-only section header (not written to the log)."], ["Helpers", "note", 69, "Prints an indented \"i\" information line."], ["Helpers", "audit", 70, "Writes a time-stamped audit line to the log only."], ["Helpers", "ui_dot", 71, "Returns a coloured status dot (on, warn, off)."], ["Helpers", "ui_step", 74, "Prints a progress line such as [2/5] for long installs."], ["Helpers", "ui_wait", 78, "Waits N seconds with an animated spinner (plain sleep when not a terminal)."], ["Helpers", "ui_splash", 90, "Shows the animated SERVER MANAGER logo once at start."], ["Helpers", "randpw", 106, "Generates a random 20-character letters-and-digits password."], ["Helpers", "pause", 111, "Waits for Enter before going back to the menu."], ["Helpers", "usage", 112, "Prints the usage line for --help and exits."], ["Helpers", "choose", 116, "Numbered menu picker: options 1..N plus 0 = Back; Enter = 0."], ["Helpers", "ask_yn", 132, "Yes/No question answered with 1 or 2, with a default."], ["Helpers", "prompt_str", 146, "Reads a free-text answer with an optional default."], ["Helpers", "prompt_fqdn", 148, "Asks until a valid domain name (FQDN) is entered."], ["Helpers", "prompt_email", 152, "Asks until a valid email address is entered."], ["Helpers", "prompt_port", 156, "Asks until a port number 1 to 65535 is entered."], ["Helpers", "prompt_username", 160, "Asks for a 2 to 32 character user name (letters, digits, . _ -)."], ["Helpers", "prompt_password", 164, "Asks for a password twice (min 8 characters); Enter = auto-generate."], ["Helpers", "valid_ip", 174, "Checks that text looks like an IPv4 or IPv6 address."], ["Helpers", "valid_ipnet", 175, "Checks an IPv4 or IPv6 address with an optional /prefix."], ["Helpers", "save_report", 177, "Saves a report to /root/jitsi-reports (root-only) and prints it."], ["Helpers", "env_get", 185, "Reads one active KEY=value from a .env file, quotes removed."], ["Helpers", "env_put", 188, "Sets KEY=value in a .env file in place (un-comments it if needed)."], ["Helpers", "env_off", 196, "Comments out a KEY line in a .env file to switch a service off."], ["Helpers", "typed_confirm", 201, "Continues only if the exact word (e.g. ROLLBACK) is typed."], ["Helpers", "compose_at", 205, "Runs docker compose in a folder; warns instead of aborting on failure."], ["Preflight & detection", "preflight", 213, "Start checks: root, a terminal, Ubuntu 24.04 (or --force-os); makes state/report folders; unpacks the VPN installers."], ["Preflight & detection", "is_jitsi_installed", 226, "True when /opt/jitsi/current/.env exists."], ["Preflight & detection", "is_jitsi_running", 227, "True when Jitsi containers are up."], ["Preflight & detection", "is_wg_installed", 228, "True when /etc/wireguard/wg0.conf exists."], ["Preflight & detection", "is_ovpn_installed", 229, "True when /etc/openvpn/server/server.conf exists."], ["Preflight & detection", "is_vpn_installed", 230, "True when either VPN is installed."], ["Preflight & detection", "vpn_kind", 231, "Returns wireguard, openvpn or none."], ["Preflight & detection", "vpn_name", 232, "Returns the display name WireGuard, OpenVPN or VPN."], ["Preflight & detection", "vpn_subnet", 233, "Returns the VPN subnet (10.7.0.0/24 WireGuard, 10.8.0.0/24 OpenVPN)."], ["Preflight & detection", "vpn_gw", 234, "Returns the server's VPN address (10.7.0.1 or 10.8.0.1)."], ["Preflight & detection", "is_lockdown_active", 235, "True when UFW has the \"SSH via VPN only\" rule."], ["Preflight & detection", "is_os_hardened", 236, "True when the hardening marker file exists in the state folder."], ["Preflight & detection", "is_f2b_ready", 237, "True when fail2ban is installed and running."], ["Preflight & detection", "jitsi_env", 238, "Reads one value from Jitsi's .env file."], ["Embedded VPN installers", "extract_payload", 241, "Copies one embedded installer out of this script to its path when it differs."], ["Embedded VPN installers", "extract_embedded_vpn", 251, "Unpacks both embedded installers to /opt/wireguard-install.sh and /opt/openvpn-install.sh."], ["State detection", "jitsi_state", 257, "Returns not installed, running or stopped for Jitsi."], ["State detection", "jitsi_needs_web_ports", 261, "True when Jitsi uses 443 (Let's Encrypt mode)."], ["State detection", "is_oc_installed", 262, "True when ownCloud's .env exists in /opt/ocis/ocis_full."], ["State detection", "is_oc_running", 263, "True when ownCloud containers are up."], ["State detection", "oc_env", 264, "Reads one value from ownCloud's .env file."], ["State detection", "oc_has_office", 265, "True when the Collabora office suite is configured."], ["State detection", "oc_state", 266, "Returns not installed, running or stopped for ownCloud."], ["State detection", "paint_state", 270, "Colours a state word (green, yellow, grey) for menus."], ["Port arbiter 80/443", "web_port_owner", 287, "Finds who holds ports 80/443: none, jitsi, owncloud or another program."], ["Port arbiter 80/443", "pretty_owner", 302, "Turns the port owner into a readable name."], ["Port arbiter 80/443", "stop_component", 308, "Takes Jitsi or ownCloud fully down (compose down) so it stays down after reboot."], ["Port arbiter 80/443", "arbitrate_web_ports", 315, "Before Jitsi or ownCloud starts: frees 80/443 by offering to stop the other one, or refuses."], ["Prerequisites", "ensure_base_pkgs", 342, "Installs curl, gnupg, ca-certificates and tcpdump if missing."], ["Prerequisites", "ensure_docker", 349, "Installs Docker Engine from Docker's own repository with log rotation, if missing."], ["Jitsi install & settings", "write_name_module", 374, "Writes the Prosody plug-in that rejects duplicate display names in a meeting."], ["Jitsi install & settings", "muc_mods_get", 406, "Reads the list of extra Prosody room modules from Jitsi's .env."], ["Jitsi install & settings", "muc_mod_set", 407, "Adds or removes one Prosody room module in that list."], ["Jitsi install & settings", "write_lobby_module", 419, "Writes the Prosody plug-in that turns the lobby on in every new room and lets signed-in users skip it."], ["Jitsi install & settings", "apply_lobby", 457, "Turns the lobby feature and its auto-start plug-in on or off."], ["Jitsi install & settings", "set_env_of", 470, "Replaces a KEY=value line in a .env file (deletes old, appends new)."], ["Jitsi install & settings", "apply_name_control", 472, "Turns required and unique display names on or off."], ["Jitsi install & settings", "jitsi_meeting_settings", 486, "Menu screen to change guests, lobby and name control; restarts Jitsi to apply."], ["Jitsi install & settings", "jitsi_prepare_dirs", 516, "Creates Jitsi's config folders with the owner and rights its containers need."], ["Jitsi install & settings", "jitsi_up", 529, "Prepares folders and starts Jitsi containers."], ["Jitsi install & settings", "jitsi_install", 531, "Jitsi install wizard (8 questions), privacy preset, admin account, session-erase timer and report."], ["Jitsi install & settings", "set_env", 599, "Shortcut inside the Jitsi installer for set_env_of on .env (defined inside jitsi_install)."], ["Jitsi users & admins", "prosody_exec", 733, "Runs a command inside the Prosody container."], ["Jitsi users & admins", "prosody_cfg", 734, "Finds Prosody's live config file inside the container."], ["Jitsi users & admins", "prosody_user", 738, "Creates a user, changes a password or deletes a user in Prosody."], ["Jitsi users & admins", "jitsi_users", 748, "Lists registered Jitsi accounts (decoded names, sorted)."], ["Jitsi users & admins", "opt_jitsi_users", 757, "Users & admins menu: add, list, change password, remove."], ["WireGuard", "wg_clients", 814, "Lists WireGuard client names from wg0.conf."], ["WireGuard", "wg_port", 815, "Reads WireGuard's listen port from wg0.conf."], ["WireGuard", "wg_client_dir", 816, "Folder where client .conf files are saved (your sudo user's home, else /root)."], ["WireGuard", "wg_install", 821, "WireGuard install: asks client-to-client (default No), runs the embedded installer, opens the port, shows the first QR code."], ["WireGuard", "wg_add_client", 864, "Adds a client with a DNS choice (Quad9, Cloudflare, AdGuard, Google, custom)."], ["WireGuard", "wg_list_clients", 893, "Prints the numbered list of WireGuard clients."], ["WireGuard", "wg_pick_client", 901, "Lets you pick one WireGuard client from a list."], ["WireGuard", "wg_remove_client", 910, "Removes a client after confirmation; warns if it is the last one under lockdown."], ["OpenVPN", "ovpn_port", 923, "Reads OpenVPN's port from server.conf."], ["OpenVPN", "ovpn_proto", 924, "Reads OpenVPN's protocol (udp or tcp) from server.conf."], ["OpenVPN", "ovpn_tls", 925, "Reads the minimum TLS version from server.conf."], ["OpenVPN", "ovpn_state_get", 926, "Reads one value from the manager's openvpn.state file."], ["OpenVPN", "ovpn_client_days", 927, "Default client certificate validity in days (3650 if not set)."], ["OpenVPN", "ovpn_clients", 928, "Lists valid (not revoked) OpenVPN client names from the certificate index."], ["OpenVPN", "ovpn_client_dir", 933, "Folder for .ovpn files (your sudo user's home, else /root)."], ["OpenVPN", "ovpn_client_file", 934, "Full path where the installer writes NAME.ovpn."], ["OpenVPN", "ovpn_cmd", 940, "Runs the OpenVPN installer with a clean environment; secrets passed as variables, not arguments."], ["OpenVPN", "ovpn_mgmt", 951, "Sends one command to OpenVPN's live management socket."], ["OpenVPN", "ovpn_connected", 957, "Lists clients connected right now (from the management socket)."], ["OpenVPN", "ovpn_public_ip", 958, "Finds this server's public IPv4 (web lookup, then local route)."], ["OpenVPN", "port_listening", 964, "True if something already listens on a TCP or UDP port."], ["OpenVPN", "ovpn_port_problem", 968, "Explains why a protocol/port cannot be used (SSH, Jitsi, ownCloud, busy)."], ["OpenVPN", "ovpn_default_port", 976, "Suggests 443 if free, otherwise 1194."], ["OpenVPN", "prompt_days", 979, "Asks for a validity of 30 to 3650 days."], ["OpenVPN", "prompt_ovpn_name", 983, "Asks for a new client name (max 15 characters, not already used)."], ["OpenVPN", "prompt_ovpn_password", 994, "Asks for a client file password or generates one."], ["OpenVPN", "ovpn_show_password_once", 999, "Shows a generated client password once; it is not saved."], ["OpenVPN", "ovpn_show_file", 1006, "Shows where a client's .ovpn file is, the scp copy command, and optionally the file itself."], ["OpenVPN", "ovpn_install", 1030, "OpenVPN install wizard (10 questions incl. client-to-client), review, install, report and first client file."], ["OpenVPN", "ovpn_add_client", 1170, "Adds a client with validity days and an optional file password."], ["OpenVPN", "ovpn_pick_client", 1185, "Lets you pick one OpenVPN client from a list."], ["OpenVPN", "ovpn_list_connected", 1194, "Table of connected clients: from, VPN IP, since, data in/out."], ["OpenVPN", "ovpn_disconnect", 1208, "Drops a connected client now (it can reconnect; revoke to block)."], ["OpenVPN", "ovpn_renew_client", 1221, "Issues a new certificate and file; the old file stops working."], ["OpenVPN", "ovpn_revoke_client", 1232, "Revokes a client for good; warns if it is the last one under lockdown."], ["OpenVPN", "rb_openvpn", 1244, "Uninstalls OpenVPN (refused while SSH lockdown is on); keeps Unbound if it existed before."], ["Client-to-client on/off (new in V11)", "vpn_c2c_state", 1274, "Client-to-client state (on or off) for whichever VPN is installed."], ["Client-to-client on/off (new in V11)", "c2c_label", 1281, "Text for a state: \"devices can reach each other\" or \"devices isolated\"."], ["Client-to-client on/off (new in V11)", "wg_firewalld", 1284, "True when firewalld is the active firewall."], ["Client-to-client on/off (new in V11)", "wg_c2c_fwd_rule", 1285, "Builds the firewalld direct rule that rejects wg0-to-wg0 traffic."], ["Client-to-client on/off (new in V11)", "wg_ipt_path", 1288, "Finds the iptables binary WireGuard's own service uses (legacy on OpenVZ)."], ["Client-to-client on/off (new in V11)", "wg_c2c_state", 1293, "WireGuard switch state: off if the blocking unit or firewalld rule exists."], ["Client-to-client on/off (new in V11)", "wg_c2c_live_blocked", 1301, "Checks the REJECT rule is really in the running firewall."], ["Client-to-client on/off (new in V11)", "wg_c2c_write_unit", 1308, "Writes the wg-c2c-isolation systemd unit that keeps the REJECT rule on top."], ["Client-to-client on/off (new in V11)", "wg_c2c_flush_live", 1334, "Removes every copy of the REJECT rule from the running firewall."], ["Client-to-client on/off (new in V11)", "wg_c2c_set", 1342, "Turns WireGuard client-to-client on or off, then verifies the live firewall."], ["Client-to-client on/off (new in V11)", "wg_c2c_cleanup", 1374, "Removes the rule and unit when WireGuard is uninstalled."], ["Client-to-client on/off (new in V11)", "ovpn_c2c_state", 1379, "OpenVPN switch state: on if server.conf has client-to-client."], ["Client-to-client on/off (new in V11)", "ovpn_manifest_get", 1380, "Reads one value from the OpenVPN installer's own settings record."], ["Client-to-client on/off (new in V11)", "ovpn_fw_backend", 1381, "Which firewall OpenVPN used: iptables, nftables or firewalld."], ["Client-to-client on/off (new in V11)", "ovpn_subnet4", 1390, "OpenVPN's IPv4 network from server.conf."], ["Client-to-client on/off (new in V11)", "ovpn_subnet6", 1391, "OpenVPN's IPv6 network from server.conf."], ["Client-to-client on/off (new in V11)", "c2c_edit_rules", 1397, "Adds or removes one rule line in the installer's firewall file, in the right place."], ["Client-to-client on/off (new in V11)", "ovpn_c2c_firewall", 1415, "Rewrites and reloads OpenVPN's firewall rules for on or off."], ["Client-to-client on/off (new in V11)", "ovpn_c2c_set", 1462, "Switches OpenVPN client-to-client (server.conf, manifest, forwarding, firewall, restart); restores a backup on failure."], ["Client-to-client on/off (new in V11)", "vpn_c2c_toggle", 1502, "VPN menu screen: explains ON and OFF, asks, switches, offers repair if the WireGuard rule went missing."], ["SSH VPN-only lockdown", "opt_lockdown", 1533, "Locks SSH to the VPN subnet after you confirm a tested VPN and type LOCKDOWN; checks no public SSH rule is left."], ["OS hardening", "opt_os_harden", 1584, "Hardening wizard: updates, auto security upgrades, SSH settings, fail2ban, UFW baseline."], ["Fail2ban", "f2b_setting", 1722, "Reads one setting from /etc/fail2ban/jail.local."], ["Fail2ban", "f2b_banned", 1723, "Lists IPs banned by the sshd jail."], ["Fail2ban", "f2b_reload", 1724, "Reloads fail2ban (restarts it if reload fails)."], ["Fail2ban", "my_ssh_ip", 1725, "Finds the IP of your own SSH session."], ["Fail2ban", "f2b_set_key", 1727, "Sets one jail.local setting in place (or adds it under [DEFAULT])."], ["Fail2ban", "opt_fail2ban", 1737, "Fail2ban menu: status, banned list, unban, ban, whitelist, ban settings, log, restart."], ["ownCloud Infinite Scale", "ensure_git", 1825, "Installs git if missing."], ["ownCloud Infinite Scale", "valid_ipv4", 1830, "Checks a real IPv4 address (each part 0 to 255)."], ["ownCloud Infinite Scale", "oc_latest_tag", 1834, "Finds the newest final ownCloud release on GitHub (optionally within X.Y)."], ["ownCloud Infinite Scale", "oc_branch", 1840, "Returns the ownCloud deployment branch in use (stable-X.Y)."], ["ownCloud Infinite Scale", "oc_certs_mountpoint", 1841, "Folder of the Docker volume that holds Traefik's certificates."], ["ownCloud Infinite Scale", "oc_backup_certs", 1842, "Saves Traefik's acme.json before uninstall to avoid Let's Encrypt limits."], ["ownCloud Infinite Scale", "oc_restore_certs", 1850, "Puts saved certificates back on reinstall of the same domain."], ["ownCloud Infinite Scale", "oc_kept_volumes", 1857, "Lists ownCloud data volumes left from an earlier install."], ["ownCloud Infinite Scale", "ufw_active", 1858, "True when UFW is installed and active."], ["ownCloud Infinite Scale", "oc_url_code", 1859, "HTTP status code of the ownCloud site, tested locally."], ["ownCloud Infinite Scale", "oc_cert_trusted", 1862, "True when the site's certificate is trusted."], ["ownCloud Infinite Scale", "oc_verify_isolation", 1866, "Proves Collabora has no internet access (internal networks + live test)."], ["ownCloud Infinite Scale", "oc_isolation_line", 1886, "One-line result of the isolation check."], ["ownCloud Infinite Scale", "oc_wait_ready", 1895, "Waits up to about 3 minutes for the ownCloud web page to answer."], ["ownCloud Infinite Scale", "prompt_oc_password", 1905, "Password prompt that refuses single quotes."], ["ownCloud Infinite Scale", "oc_install", 1913, "ownCloud install wizard: domain, admin password, Collabora, Tika, ClamAV, data folder, SMTP; then download, start, check and report."], ["ownCloud Infinite Scale", "oc_start", 2156, "Starts ownCloud after the port 80/443 check."], ["ownCloud Infinite Scale", "oc_reset_admin", 2158, "Stops ownCloud and runs its own admin password reset tool."], ["ownCloud Infinite Scale", "oc_update", 2175, "Updates to the newest release of the same line, or re-pulls other images."], ["ownCloud Infinite Scale", "oc_note_newer_line", 2200, "Notes that a newer release line exists (manual upgrade)."], ["ownCloud Infinite Scale", "oc_info", 2206, "Shows URL, release, office, data, TLS and container state, plus log views."], ["ownCloud Infinite Scale", "rb_owncloud", 2227, "Uninstalls ownCloud, keeping or deleting user data (delete needs ROLLBACK typed)."], ["Status & paths", "opt_status", 2261, "Status & paths summary of every component (written to the log)."], ["Rollback / uninstall", "ssh_port_now", 2308, "Current SSH port (manager drop-in first, then sshd's own setting)."], ["Rollback / uninstall", "ssh_public_rules", 2313, "Lists UFW rules that still let anyone reach the SSH port."], ["Rollback / uninstall", "rb_lockdown", 2332, "Removes the SSH lockdown and re-opens SSH publicly."], ["Rollback / uninstall", "backup_certs", 2343, "Saves Jitsi's TLS certificates before uninstall."], ["Rollback / uninstall", "rb_jitsi", 2357, "Uninstalls Jitsi: containers, images, data, users, wipe timer, firewall ports."], ["Rollback / uninstall", "rb_wireguard", 2379, "Uninstalls WireGuard and client files (refused while SSH lockdown is on)."], ["Rollback / uninstall", "rb_docker", 2403, "Removes Docker Engine and all images and volumes (only after Jitsi and ownCloud are gone)."], ["Rollback / uninstall", "rb_hardening", 2422, "Undoes hardening: stock SSH (port 22), fail2ban removed, UFW off and reset."], ["Rollback / uninstall", "rb_manager_files", 2451, "Optionally deletes the manager's reports, log and state."], ["Full rollback", "full_rollback", 2459, "Removes everything in a safe order after ROLLBACK is typed."], ["Menus", "jitsi_start", 2485, "Starts Jitsi after the port check."], ["Menus", "menu_jitsi", 2491, "Jitsi Meet menu."], ["Menus", "menu_owncloud", 2520, "ownCloud menu."], ["Menus", "menu_vpn", 2550, "VPN menu (choose a VPN, or the WireGuard / OpenVPN menu)."], ["Menus", "menu_security", 2600, "Server security menu."], ["Menus", "menu_system", 2621, "System menu."], ["Menus", "main_menu", 2638, "Main menu with status of all five areas; exit needs OK typed."]];
+const secs=[...new Set(FN.map(f=>f[0]))];
+let cur="All";
+$('#flt').innerHTML=["All",...secs].map(s=>`<button aria-pressed="${s=="All"}" data-f="${esc(s)}">${esc(s)} <span class="small">${s=="All"?FN.length:FN.filter(f=>f[0]==s).length}</span></button>`).join('');
+const draw=()=>{const q=$('#q').value.trim().toLowerCase();let last="",n=0;
+$('#fb').innerHTML=FN.filter(f=>(cur=="All"||f[0]==cur)&&(!q||(f[1]+' '+f[3]).toLowerCase().includes(q))).map(f=>{n++;let g=f[0]!=last?`<tr class="grp"><td colspan="3">${esc(f[0])}</td></tr>`:"";last=f[0];return g+`<tr${f[0].includes('V11')?' class="hl"':''}><td>${esc(f[1])}</td><td>${f[2]}</td><td>${esc(f[3])}</td></tr>`}).join('')||'<tr><td colspan="3">No function matches.</td></tr>';
+$('#cnt').textContent=`${n} of ${FN.length} shown`};
+$('#flt').onclick=e=>{const b=e.target.closest('button');if(!b)return;cur=b.dataset.f;document.querySelectorAll('#flt button').forEach(x=>x.setAttribute('aria-pressed',x==b));draw()};
+$('#q').oninput=draw;draw();
+
+/* copy buttons */
+document.addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(!b)return;
+navigator.clipboard.writeText(b.dataset.copy).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}).catch(()=>{b.textContent='Select and copy'})});
+}
+</script>
+</body></html>
