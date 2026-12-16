@@ -34,7 +34,7 @@ The current version is **V11.0** (`Allin1.V11.sh`). Inside the script it calls i
 - An interactive terminal (TTY (teletypewriter)), for example a normal SSH session — the script will not run through a pipe or cron
 - Internet access to download packages and Docker images
 - For Jitsi Meet or ownCloud with trusted certificates: a domain name pointing to the server (one per app; ownCloud with Collabora needs two), and ports 80 and 443 reachable — including in your hosting provider's cloud firewall
-- For ownCloud: at least 2 GB of RAM (Random Access Memory); under 4 GB it warns you
+- For ownCloud: at least 2 GB of RAM (Random Access Memory); under 4 GB it warns you. With two-factor login (Keycloak), about 5 GB and one more domain
 
 ## Quick start
 
@@ -173,6 +173,16 @@ Choose admin or user when adding an account under **Jitsi Meet → Users & admin
 Limitation: someone who has not logged in on that browser cannot log in from the lobby of a meeting that has already started, because Jitsi only offers the login before a meeting starts. They knock like a guest; an admin in the meeting can admit them.
 
 Installs made with an earlier version are offered this update when the script starts. Until accounts are marked, every existing account stays an admin, as before.
+
+## ownCloud two-factor login (Keycloak + one-time codes)
+
+ownCloud Infinite Scale's own sign-in has only a password; it has no app store for a two-factor add-on (that was classic ownCloud Server 10). Its official deployment includes Keycloak as an optional sign-in server, and the ownCloud wizard can switch it on (question Q2b). Then:
+
+- Opening ownCloud leads to the sign-in page on its own domain (for example `login.example.com`; one more DNS record).
+- At the first login every account scans a QR code with an authenticator app (Aegis, FreeOTP, Google or Microsoft Authenticator). Afterwards it types the 6-digit code after the password. The ownCloud desktop and mobile apps use the same page.
+- Accounts are managed under **ownCloud → Accounts & two-factor login**: add (admin or regular user), list (shows whether two-factor is set up), reset password, **reset two-factor** for a lost phone, admin rights, remove.
+- The script removes the demo accounts that ownCloud's sample sign-in configuration contains (their passwords are public), sets random passwords for Keycloak's database and administrator, and makes Keycloak's admin console reachable only from the VPN.
+- Needs about 1 GB more RAM. It is set at install time: accounts created in Keycloak are new accounts, so switch it on for a new ownCloud or before users store files.
 
 ## Jitsi Meet and ownCloud on one server
 
