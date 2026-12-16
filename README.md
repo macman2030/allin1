@@ -122,6 +122,8 @@ ufw allow 22/tcp && ufw reload
 
 **"Ports 80/443 are used by …, which this tool does not manage".** Another program (for example a web server you installed yourself) holds the ports. Stop or reconfigure it, then try again. Nothing was changed.
 
+**Jitsi: "Asking to join meeting…" for the host, then "The lobby room has been closed".** This came from the lobby module of earlier versions, which switched the lobby on before the host had logged in. Run the current script: it offers the update when it starts.
+
 **"OpenVPN is using TCP port 443".** OpenVPN on TCP 443 blocks Jitsi and ownCloud. Uninstall OpenVPN and install it again on UDP or port 1194.
 
 **"Interactive menu needs a terminal (TTY)".** Run the script from a normal SSH session. It cannot run through a pipe or cron. When chaining commands over SSH, use `ssh -t`.
@@ -155,6 +157,22 @@ Covered: syntax and static checks, OpenVPN firewall files for iptables, nftables
 The shared web proxy and install checks (added 16 Dec 2026) were tested with Docker on macOS: Jitsi Meet, ownCloud and Collabora running together behind the proxy, each domain routed to its app, HTTP redirected to HTTPS, Jitsi's WebSocket and BOSH connections, Collabora isolation, a real Let's Encrypt failure (staging server) detected and recovered, stopping and starting ownCloud while Jitsi keeps running, and the firewall rule logic (with a stand-in for `ufw`). Not tested yet: a certificate actually issued on a real server, and the VPN, hardening and lockdown checks on a real server.
 
 Not covered: real IPv6 (Internet Protocol version 6) traffic (the test kernel had no IPv6; the IPv6 rules themselves were checked), a real WireGuard kernel module, real systemd and firewalld (stand-ins were used), and full installer runs on a real server. Test on a non-production server first.
+
+## Jitsi Meet accounts: admins, users and guests
+
+| Who | How they join | In the meeting |
+|---|---|---|
+| **Admin** (an account marked admin) | Logs in; skips the lobby | Moderator: admits guests from the lobby, mutes, removes |
+| **User** (an account not marked admin) | Logs in; skips the lobby | Participant, no moderator rights |
+| **Guest** (no account, when guests are allowed) | Waits until a logged-in person has opened the room; with the lobby on, knocks and waits for an admin | Participant |
+
+Anyone with an account can start a meeting: open the room, wait for the "Waiting for a moderator" message, choose **Log-in** and sign in. The login is remembered in that browser for 24 hours, so a reload or a new meeting does not ask again. The lobby switches on once a logged-in person is in the room, never in an empty one.
+
+Choose admin or user when adding an account under **Jitsi Meet → Users & admins**, and change it later with **Admin rights**; the change applies from the next meeting that person joins. The account created by the install wizard is an admin.
+
+Limitation: someone who has not logged in on that browser cannot log in from the lobby of a meeting that has already started, because Jitsi only offers the login before a meeting starts. They knock like a guest; an admin in the meeting can admit them.
+
+Installs made with an earlier version are offered this update when the script starts. Until accounts are marked, every existing account stays an admin, as before.
 
 ## Jitsi Meet and ownCloud on one server
 
