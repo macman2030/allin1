@@ -124,6 +124,10 @@ ufw allow 22/tcp && ufw reload
 
 **Jitsi: "Asking to join meeting…" for the host, then "The lobby room has been closed".** This came from the lobby module of earlier versions, which switched the lobby on before the host had logged in. Run the current script: it offers the update when it starts.
 
+**Jitsi: left a breakout room and ended up on the "Start meeting" page.** Inside a breakout room, the red hang-up button of a guest or regular user leaves the whole meeting (this is how Jitsi works; moderators get a menu instead). Use **Leave breakout room** in the participants panel. To get back after leaving, open the original meeting link again, or click it under "Meetings" on the start page — "Start meeting" creates a new, separate room.
+
+**ownCloud: "Error contacting the requested application" when opening a document.** Fixed in this version: ownCloud could not reach the collaboration service that connects it to Collabora. Run the current script and start ownCloud (ownCloud → Start, or stop and start); it applies the fix and restarts that one service.
+
 **"OpenVPN is using TCP port 443".** OpenVPN on TCP 443 blocks Jitsi and ownCloud. Uninstall OpenVPN and install it again on UDP or port 1194.
 
 **"Interactive menu needs a terminal (TTY)".** Run the script from a normal SSH session. It cannot run through a pipe or cron. When chaining commands over SSH, use `ssh -t`.
@@ -180,7 +184,8 @@ ownCloud Infinite Scale's own sign-in has only a password; it has no app store f
 
 - Opening ownCloud leads to the sign-in page on its own domain (for example `login.example.com`; one more DNS record).
 - At the first login every account scans a QR code with an authenticator app (Aegis, FreeOTP, Google or Microsoft Authenticator). Afterwards it types the 6-digit code after the password. The ownCloud desktop and mobile apps use the same page.
-- Accounts are managed under **ownCloud → Accounts & two-factor login**: add (admin or regular user), list (shows whether two-factor is set up), reset password, **reset two-factor** for a lost phone, admin rights, remove.
+- Accounts can be created in ownCloud's admin screen (Users) as usual, or under **ownCloud → Accounts & two-factor login**; both sign in on the Keycloak page with a code. Keycloak reads accounts made in ownCloud's admin screen from ownCloud's own user directory (read-only), so their password is changed there.
+- **Accounts & two-factor login** also lists accounts (where they were made, whether two-factor is set up), resets passwords of accounts made there, **resets two-factor** for a lost phone, and sets **admin rights**. Admin rights are set in this menu: the role picked in ownCloud's admin screen is replaced at each sign-in.
 - The script removes the demo accounts that ownCloud's sample sign-in configuration contains (their passwords are public), sets random passwords for Keycloak's database and administrator, and makes Keycloak's admin console reachable only from the VPN.
 - Needs about 1 GB more RAM. It is set at install time: accounts created in Keycloak are new accounts, so switch it on for a new ownCloud or before users store files.
 

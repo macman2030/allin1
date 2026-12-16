@@ -2460,10 +2460,49 @@ oc_down() { # the proxy leaves ownCloud's networks first, or 'down' could not re
   edge_apply without-owncloud || true
   compose_at "$OCIS_DIR" down
 }
+OCIS_COLLAB_OVERRIDE="manager-collabora.yml"
+oc_collab_config() { # the collaboration service must advertise its ownCloud-network address
+  # It joins two networks (ocis-net and Collabora's internal one) and, listening on 0.0.0.0, registers
+  # with ownCloud using the address of whichever interface Docker made first (not guaranteed). When
+  # that is the internal network, ownCloud cannot reach it and opening any document fails with
+  # "Error contacting the requested application". Listening on a name that exists only on ocis-net
+  # makes the registered address always the reachable one.
+  local env="$OCIS_DIR/.env" cf; cf=$(env_get "$env" COMPOSE_FILE)
+  if [[ -n "$(oc_env COLLABORA)" ]]; then
+    cat > "$OCIS_DIR/$OCIS_COLLAB_OVERRIDE" <<'YML'
+---
+# Added by jitsi-wg-manager: the collaboration service registers with ownCloud under a name that
+# exists only on ocis-net, so ownCloud can always reach it (documents open).
+services:
+  collaboration:
+    networks:
+      ocis-net:
+        aliases: [collaboration-ocis]
+    environment:
+      COLLABORATION_GRPC_ADDR: collaboration-ocis:9301
+YML
+    [[ ":$cf:" == *":$OCIS_COLLAB_OVERRIDE:"* ]] || env_put "$env" COMPOSE_FILE "$cf:$OCIS_COLLAB_OVERRIDE"
+  else
+    [[ ":$cf:" == *":$OCIS_COLLAB_OVERRIDE:"* ]] && env_put "$env" COMPOSE_FILE "${cf//:$OCIS_COLLAB_OVERRIDE/}"
+    rm -f "$OCIS_DIR/$OCIS_COLLAB_OVERRIDE"
+  fi
+  return 0
+}
+oc_collab_ok() { # the collaboration service listens on its ocis-net name, so ownCloud can reach it
+  local addr; addr=$(cd "$OCIS_DIR" && docker compose exec -T collaboration printenv COLLABORATION_GRPC_ADDR </dev/null 2>/dev/null || true)
+  [[ "${addr//$'\r'/}" == collaboration-ocis:9301 ]]
+}
 oc_up() { # create ownCloud's networks, attach the shared proxy to them, then start
+  oc_collab_config
+  if [[ -n "$(oc_env KEYCLOAK)" ]]; then oc_kc_override || return 1; fi
   compose_at "$OCIS_DIR" create || return 1
   edge_apply || return 1
-  compose_at "$OCIS_DIR" up -d
+  compose_at "$OCIS_DIR" up -d || return 1
+  if [[ -n "$(oc_env COLLABORA)" ]] && ! oc_collab_ok; then
+    log "Restarting the collaboration service with its ownCloud-network address."
+    compose_at "$OCIS_DIR" up -d --force-recreate --no-deps collaboration || return 1
+    oc_collab_ok || warn "The collaboration service did not take its ownCloud-network address — documents may not open."
+  fi
 }
 edge_wait_cert() { # edge_wait_cert DOMAIN SINCE -> 0 trusted | 1 not in time | 2 Let's Encrypt refused
   local i
@@ -2584,17 +2623,44 @@ oc_kc_config() { # oc_kc_config LOGIN_DOMAIN -> settings, cleaned realm, hardeni
   env_put "$env" KEYCLOAK_ADMIN_PASSWORD "${adpw:-$(randpw)}"
   env_put "$env" KEYCLOAK_DB_PASSWORD "${dbpw:-$(randpw)}"
   oc_kc_sanitize_realm "$OCIS_DIR/config/keycloak/ocis-realm.dist.json" || return 1
+  oc_kc_override
+}
+OC_IDM_CERT_DIR_REL="config/manager-idm"
+oc_kc_idm_cert() { # certificate for ownCloud's user directory, valid for its network name "ocis"
+  local d="$OCIS_DIR/$OC_IDM_CERT_DIR_REL"
+  if [[ -s "$d/idm.crt" && -s "$d/idm.key" ]] && openssl x509 -in "$d/idm.crt" -noout -checkend 2592000 >/dev/null 2>&1; then return 0; fi
+  mkdir -p "$d"; chmod 755 "$d"
+  openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=ocis" \
+    -addext "subjectAltName=DNS:ocis,DNS:localhost,IP:127.0.0.1" \
+    -keyout "$d/idm.key" -out "$d/idm.crt" >/dev/null 2>&1 || { warn "Could not create the user-directory certificate."; return 1; }
+  chmod 644 "$d/idm.crt"; chown 1000:1000 "$d/idm.key" 2>/dev/null || true; chmod 600 "$d/idm.key"   # ownCloud runs as uid 1000
+}
+oc_kc_override() { # (re)written on every start: older two-factor installs get new fixes too
+  oc_kc_idm_cert || return 1
   cat > "$OCIS_DIR/$OCIS_KC_OVERRIDE" <<'YML'
 ---
-# Added by jitsi-wg-manager: a random database password (upstream uses "keycloak"), and
-# Keycloak's admin console reachable only from the VPN subnets (WireGuard 10.7.0.x, OpenVPN 10.8.0.x).
+# Added by jitsi-wg-manager:
+# - a random database password (upstream uses "keycloak");
+# - Keycloak's admin console reachable only from the VPN subnets (WireGuard 10.7.0.x, OpenVPN 10.8.0.x);
+# - ownCloud's user directory (LDAPS) reachable on ocis-net with a certificate for the name "ocis", so
+#   Keycloak can sign in accounts created in ownCloud's admin screen (read-only, still with a one-time code).
 services:
+  ocis:
+    environment:
+      IDM_LDAPS_ADDR: "0.0.0.0:9235"
+      IDM_LDAPS_CERT: /etc/ocis-manager/idm.crt
+      IDM_LDAPS_KEY: /etc/ocis-manager/idm.key
+      OCIS_LDAP_CACERT: /etc/ocis-manager/idm.crt
+    volumes:
+      - ./config/manager-idm:/etc/ocis-manager:ro
   postgres:
     environment:
       POSTGRES_PASSWORD: "${KEYCLOAK_DB_PASSWORD}"
   keycloak:
     environment:
       KC_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD}"
+    volumes:
+      - ./config/manager-idm/idm.crt:/opt/keycloak/conf/truststores/ocis-idm.crt:ro
     labels:
       - "traefik.http.routers.keycloak-admin.entrypoints=https"
       - "traefik.http.routers.keycloak-admin.rule=Host(`${KEYCLOAK_DOMAIN}`) && (PathPrefix(`/admin`) || PathPrefix(`/realms/master`))"
@@ -2604,7 +2670,7 @@ services:
       - "traefik.http.routers.keycloak-admin.middlewares=keycloak-vpn-only"
       - "traefik.http.middlewares.keycloak-vpn-only.ipallowlist.sourcerange=10.7.0.0/24,10.8.0.0/24"
 YML
-  cf=$(env_get "$env" COMPOSE_FILE)
+  local env="$OCIS_DIR/.env" cf; cf=$(env_get "$env" COMPOSE_FILE)
   [[ ":$cf:" == *":$OCIS_KC_OVERRIDE:"* ]] || env_put "$env" COMPOSE_FILE "$cf:$OCIS_KC_OVERRIDE"
 }
 kc_adm() { # Keycloak's admin CLI inside its container (signs in as the bootstrap admin first)
@@ -2614,8 +2680,54 @@ kc_adm() { # Keycloak's admin CLI inside its container (signs in as the bootstra
       --password "$(oc_env KEYCLOAK_ADMIN_PASSWORD)" --config "$cfg" </dev/null >/dev/null 2>&1) || return 1
   (cd "$OCIS_DIR" && docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@" --config "$cfg" </dev/null)
 }
+kc_user_table() { # "username<TAB>here|owncloud" — owncloud = account created in ownCloud's admin screen
+  kc_adm get users -r oCIS -q max=2000 --fields username,federationLink 2>/dev/null \
+    | python3 -c 'import json,sys
+for u in json.load(sys.stdin): print(u["username"] + "\t" + ("owncloud" if u.get("federationLink") else "here"))' 2>/dev/null | sort || true
+}
+kc_user_source() { local t; t=$(kc_user_table); awk -F'\t' -v u="$1" '$1==u {print $2}' <<<"$t"; }
+kc_link_directory() { # Keycloak signs in accounts created in ownCloud's admin screen (read-only), always with a code
+  local t pw rid comps fl ex
+  comps=$(kc_adm get components -r oCIS -q name=owncloud-users --fields id 2>/dev/null || true)
+  if ! grep -q '"id"' <<<"$comps"; then
+    pw=$(cd "$OCIS_DIR" && docker compose exec -T ocis sh -c "awk '/idp_password:/ {print \$2}' /etc/ocis/ocis.yaml" </dev/null 2>/dev/null | tr -d '\r"' || true)
+    [[ -n "$pw" ]] || { warn "Could not read ownCloud's directory service password."; return 1; }
+    rid=$(kc_adm get realms/oCIS --fields id 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null || true)
+    [[ -n "$rid" ]] || { warn "Could not read the Keycloak realm."; return 1; }
+    kc_adm create components -r oCIS -s name=owncloud-users -s providerId=ldap \
+      -s providerType=org.keycloak.storage.UserStorageProvider -s "parentId=$rid" \
+      -s 'config.enabled=["true"]' -s 'config.vendor=["other"]' -s 'config.connectionUrl=["ldaps://ocis:9235"]' \
+      -s 'config.useTruststoreSpi=["always"]' -s 'config.authType=["simple"]' \
+      -s 'config.bindDn=["uid=idp,ou=sysusers,o=libregraph-idm"]' -s "config.bindCredential=[\"$pw\"]" \
+      -s 'config.usersDn=["ou=users,o=libregraph-idm"]' -s 'config.searchScope=["1"]' \
+      -s 'config.userObjectClasses=["inetOrgPerson"]' -s 'config.usernameLDAPAttribute=["uid"]' \
+      -s 'config.rdnLDAPAttribute=["uid"]' -s 'config.uuidLDAPAttribute=["ownCloudUUID"]' \
+      -s 'config.editMode=["READ_ONLY"]' -s 'config.importEnabled=["true"]' -s 'config.syncRegistrations=["false"]' \
+      -s 'config.trustEmail=["true"]' -s 'config.pagination=["false"]' >/dev/null 2>&1 \
+      || { warn "Could not connect Keycloak to ownCloud's user directory."; return 1; }
+    log "Keycloak now signs in accounts created in ownCloud's admin screen (with a one-time code)."
+  fi
+  # every account gets regular ownCloud access (admins get ocisAdmin on top); without a role ownCloud refuses the login
+  kc_adm add-roles -r oCIS --rname default-roles-ocis --rolename ocisUser >/dev/null 2>&1 || true
+  # the one-time code is required for everyone, not only for accounts that already set one up
+  fl=$(kc_adm get authentication/flows/browser/executions -r oCIS 2>/dev/null || true)
+  # (Keycloak's built-in flow can't be reordered, but an update may set "priority": the code step goes
+  #  right after the password step, which it needs to know who is signing in)
+  ex=$(python3 -c 'import json,sys
+l = [e for e in json.load(sys.stdin) if e.get("level") == 1]
+o = [e for e in l if "OTP" in (e.get("displayName") or "")]
+pw = [e for e in l if e.get("providerId") == "auth-username-password-form"]
+if o and pw:
+    e, want = o[0], (pw[0].get("priority") or 10) + 10
+    if e.get("requirement") != "REQUIRED" or (e.get("priority") or 0) <= (pw[0].get("priority") or 0):
+        e["requirement"] = "REQUIRED"; e["priority"] = want; print(json.dumps(e))' <<<"$fl" 2>/dev/null || true)
+  if [[ -n "$ex" ]]; then
+    kc_adm update authentication/flows/browser/executions -r oCIS -b "$ex" >/dev/null 2>&1 || true
+  fi
+  return 0
+}
 kc_user_id() { kc_adm get users -r oCIS -q "username=$1" -q exact=true --fields id --format csv --noquotes 2>/dev/null | head -1 | tr -d '\r'; }
-kc_users() { kc_adm get users -r oCIS --fields username --format csv --noquotes 2>/dev/null | tr -d '\r' | grep . | sort || true; }
+kc_users() { kc_user_table | cut -f1; }
 # (outputs are captured before matching: 'grep -q' in a pipe would end it early, which pipefail reports as failure)
 kc_user_exists() { local l; l=$(kc_users); grep -qx -- "$1" <<<"$l"; }
 kc_is_admin() { local o; o=$(kc_adm get-roles -r oCIS --uusername "$1" 2>/dev/null || true); grep -q '"name" *: *"ocisAdmin"' <<<"$o"; }
@@ -2655,23 +2767,27 @@ oc_kc_wait_ready() { # Keycloak answers its login discovery document through the
 }
 oc_kc_verify() { # gates after the first start: no demo accounts, ownCloud uses Keycloak, admin console not public
   local kc oc n code wk bad=0; kc=$(oc_kc_domain); oc=$(oc_env OCIS_DOMAIN)
-  n=$(kc_users | grep -cvx admin || true)
+  n=$(kc_user_table | awk -F'\t' '$2=="here" && $1!="admin"' | grep -c . || true)
   [[ "$n" -eq 0 ]] || { warn "Keycloak has $n unexpected account(s) — demo accounts must not exist."; bad=1; }
   wk=$(curl -fsk --noproxy '*' --max-time 5 --resolve "$oc:443:127.0.0.1" "https://$oc/.well-known/openid-configuration" 2>/dev/null || true)
   grep -q "https://$kc/realms/oCIS" <<<"$wk" || { warn "ownCloud does not send logins to Keycloak yet."; bad=1; }
   code=$(curl -sk -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 5 --resolve "$kc:443:127.0.0.1" "https://$kc/admin/" 2>/dev/null || true)
   [[ "$code" == 403 ]] || { warn "Keycloak's admin console answered $code from outside the VPN (expected 403)."; bad=1; }
+  local comps; comps=$(kc_adm get components -r oCIS -q name=owncloud-users --fields id 2>/dev/null || true)
+  grep -q '"id"' <<<"$comps" || { warn "Keycloak is not connected to ownCloud's user directory (admin-screen accounts could not sign in)."; bad=1; }
   [[ $bad -eq 0 ]] && log "Login server OK: ownCloud signs in through https://$kc, OTP required, no demo accounts, admin console VPN-only."
   return $bad
 }
 oc_kc_users_menu() {
   is_oc_running || { warn "ownCloud is not running — start it first."; return 0; }
   kc_adm get realms/oCIS --fields realm >/dev/null 2>&1 || { warn "Cannot reach Keycloak's admin interface (is the keycloak container up?)."; return 0; }
+  kc_link_directory || true
   while true; do
     hdr "ownCloud accounts & two-factor login (Keycloak)"
     note "Every account sets up an authenticator app (one-time codes) at its first login."
-    note "Admin = ownCloud administrator; user = regular account."
-    local r; choose r "Accounts:" "Back" "Add account" "List accounts" "Reset password" \
+    note "Accounts can be made here, or in ownCloud's admin screen (Users) — both sign in with a code."
+    note "Admin rights are set HERE (the role picked in ownCloud's admin screen is replaced at each login)."
+    local r; choose r "Accounts:" "Back" "Add account" "List accounts (signed in at least once)" "Reset password" \
       "Reset two-factor (lost phone)" "Admin rights (make admin / regular user)" "Remove account"
     case $r in
       0) return 0 ;;
@@ -2689,18 +2805,25 @@ oc_kc_users_menu() {
          else warn "Could not create '$u' — see: docker logs of the keycloak container."; fi ;;
       2) echo; echo "  Accounts (Keycloak realm oCIS):"
          local x n=0
-         while IFS= read -r x; do
+         local src
+         while IFS=$'\t' read -r x src; do
            [[ -n "$x" ]] || continue; n=$((n+1))
-           printf "    %d) %-22s %-6s two-factor: %s\n" "$n" "$x" "$(kc_is_admin "$x" && echo admin || echo user)" \
+           printf "    %d) %-20s %-6s %-21s two-factor: %s\n" "$n" "$x" "$(kc_is_admin "$x" && echo admin || echo user)" \
+             "$([[ $src == owncloud ]] && echo "(from ownCloud)" || echo "(made here)")" \
              "$(kc_has_otp "$x" && echo "set up" || echo "not yet (asked at next login)")"
-         done < <(kc_users)
-         [[ $n -eq 0 ]] && echo "    (none)" ;;
+         done < <(kc_user_table)
+         [[ $n -eq 0 ]] && echo "    (none)"
+         note "Accounts made in ownCloud's admin screen appear here after their first sign-in." ;;
       3|4|5|6)
          mapfile -t ul < <(kc_users)
          [[ ${#ul[@]} -gt 0 ]] || { warn "No accounts."; continue; }
          local sel; choose sel "Select the account:" "Back" "${ul[@]}"
          [[ $sel -eq 0 ]] && continue
          local u="${ul[$((sel-1))]}" ok
+         if [[ ( $r -eq 3 || $r -eq 6 ) && "$(kc_user_source "$u")" == owncloud ]]; then
+           warn "'$u' was created in ownCloud's admin screen: $([[ $r -eq 3 ]] && echo "change its password" || echo "remove it") there (Users)."
+           pause; continue
+         fi
          case $r in
            3) prompt_oc_password; local p="${PASS_RESULT:-$(randpw)}"
               if kc_adm set-password -r oCIS --username "$u" --new-password "$p" >/dev/null 2>&1; then
@@ -2985,6 +3108,7 @@ EOF
     fi
     kc_user_exists admin || { oc_install_stop "verifying the 'admin' login in Keycloak"; return 0; }
     log "Keycloak account 'admin' ready (ownCloud administrator; sets up its code at first login)."
+    kc_link_directory || { oc_install_stop "connecting Keycloak to ownCloud's user directory"; return 0; }
   fi
   oc_wait_ready "$OC_DOMAIN" || { warn "ownCloud's web UI did not answer on https://$OC_DOMAIN."
     note "Logs: ownCloud menu → Info, URLs & logs"; oc_install_stop "web UI check"; return 0; }
@@ -3000,6 +3124,9 @@ EOF
     done
     [[ "$h" == healthy ]] || { warn "Collabora Online is not healthy (status: ${h:-not running})."; oc_install_stop "Collabora health check"; return 0; }
     log "Collabora OK: container healthy."
+    oc_collab_ok || { warn "The collaboration service is not reachable by ownCloud — documents would not open."
+      oc_install_stop "collaboration service network check"; return 0; }
+    log "Collaboration service OK: reachable by ownCloud (documents can open)."
     edge_cert_gate "$OC_OFFICE_DOMAIN" "$since" || { oc_install_stop "TLS certificate for $OC_OFFICE_DOMAIN"; return 0; }
     local irc=0; oc_verify_isolation || irc=$?
     iso=$(oc_isolation_line)
@@ -3040,6 +3167,10 @@ EOF
 oc_start() { # start, then verify the web UI and its certificate through the shared proxy
   local since; since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   oc_up || { warn "ownCloud could not be started (details above)."; return 0; }
+  if oc_kc_enabled; then
+    if oc_kc_wait_ready; then kc_link_directory || true
+    else warn "The Keycloak login server is not answering yet — sign-in will fail until it does."; fi
+  fi
   if oc_wait_ready "$(oc_env OCIS_DOMAIN)" && edge_cert_gate "$(oc_env OCIS_DOMAIN)" "$since"; then
     log "ownCloud started and verified."; audit "START owncloud"
   else warn "ownCloud is not fully working — see the messages above."; fi
