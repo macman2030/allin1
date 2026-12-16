@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #===============================================================================
-# jitsi-wg-manager.sh — interactive server manager for Ubuntu 24.04 LTS and 26.04 LTS
+# AllinOne (Allin1) — interactive server manager for Ubuntu 24.04 LTS and 26.04 LTS
 #   Jitsi Meet · ownCloud Infinite Scale
 #   VPN: WireGuard (hwdsl2) or OpenVPN (angristan) — both installers embedded
 #   OS hardening · Fail2ban · SSH VPN-only lockdown · Rollback
@@ -81,6 +81,50 @@ ui_step() { # ui_step N TOTAL "text" -> progress line for long installs, e.g. [2
   local i bar=""; for (( i = 1; i <= $2; i++ )); do (( i <= $1 )) && bar+="▰" || bar+="▱"; done
   echo -e "\n  ${u_v}[$1/$2]${u_0} ${u_k}${bar}${u_0} ${u_b}$3${u_0}"
 }
+#--- success gates: every check prints a PASS / WARN / FAIL line and joins the job's checklist ---
+GATE_LOG=()   # "STATUS|check|detail" for the current job (an update of the same check replaces it)
+gate_reset() { GATE_LOG=(); }
+gate_set() { # gate_set PASS|WARN|FAIL "check" "detail"
+  local i st=$1 name=$2 det=${3:-} e
+  for i in "${!GATE_LOG[@]}"; do
+    e=${GATE_LOG[$i]#*|}; [[ "${e%%|*}" == "$name" ]] && unset 'GATE_LOG[i]'
+  done
+  GATE_LOG=("${GATE_LOG[@]}" "$st|$name|$det")
+  echo "$(date '+%F %T') GATE $st $name — $det" >> "$LOG"
+  if [[ "$UI_TTY" == yes ]]; then
+    case $st in
+      PASS) echo -e "  \e[1;38;5;16;48;5;48m ✔ PASS \e[0m ${u_b}${name}${u_0} ${u_s}·${u_0} ${det}" ;;
+      WARN) echo -e "  \e[1;38;5;16;48;5;220m ⚠ WARN \e[0m ${u_b}${name}${u_0} ${u_s}·${u_0} ${det}" ;;
+      *)    echo -e "  \e[1;38;5;231;48;5;196m ✘ FAIL \e[0m ${u_b}${name}${u_0} ${u_s}·${u_0} ${det}" ;;
+    esac
+  else echo "  [$st] $name — $det"; fi
+}
+gate_pass() { gate_set PASS "$@"; }
+gate_warn() { gate_set WARN "$@"; }
+gate_fail() { gate_set FAIL "$@"; }
+gate_status() { local e; for e in "${GATE_LOG[@]}"; do [[ "${e#*|}" == "$1|"* ]] && { echo "${e%%|*}"; return; }; done; }
+gate_summary() { # gate_summary "Job" -> coloured checklist of every check of this job
+  [[ ${#GATE_LOG[@]} -gt 0 ]] || return 0
+  local e st name det p=0 w=0 f=0 t bar="" i
+  title "Validation checklist — $1"
+  for e in "${GATE_LOG[@]}"; do
+    IFS='|' read -r st name det <<<"$e"
+    case $st in
+      PASS) p=$((p+1)); printf '   %b✔%b  %-30s %b%s%b\n' "$u_g" "$u_0" "$name" "$u_s" "$det" "$u_0" ;;
+      WARN) w=$((w+1)); printf '   %b⚠%b  %-30s %b%s%b\n' "$u_y" "$u_0" "$name" "$u_y" "$det" "$u_0" ;;
+      *)    f=$((f+1)); printf '   %b✘%b  %-30s %b%s%b\n' "$u_r" "$u_0" "$name" "$u_r" "$det" "$u_0" ;;
+    esac
+  done
+  t=$((p + w + f))
+  for (( i = 0; i < t; i++ )); do
+    if (( i < p )); then bar+="${u_g}█"; elif (( i < p + w )); then bar+="${u_y}█"; else bar+="${u_r}█"; fi
+  done
+  echo -e "\n   ${bar}${u_0}  ${u_b}${p}/${t} passed${u_0}$( ((w)) && echo ", ${u_y}${w} warning(s)${u_0}")$( ((f)) && echo ", ${u_r}${f} failed${u_0}")"
+}
+gate_summary_plain() { # checklist for reports (no colours)
+  local e st name det
+  for e in "${GATE_LOG[@]}"; do IFS='|' read -r st name det <<<"$e"; printf '   [%s] %-30s %s\n' "$st" "$name" "$det"; done
+}
 ui_wait() { # ui_wait SECONDS "message" -> animated spinner on a terminal, plain sleep otherwise
   if [[ "$UI_TTY" != yes ]]; then sleep "$1"; return 0; fi
   local frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i n=$(( $1 * 10 )) fd REPLY
@@ -93,21 +137,33 @@ ui_wait() { # ui_wait SECONDS "message" -> animated spinner on a terminal, plain
   if [[ -n "$fd" ]]; then exec {fd}<&-; fi
   printf '\r\e[K'
 }
-ui_splash() { # animated logo, once at start (terminal only, ~0.6 s)
+ui_splash() { # animated "AllinOne" logo, once at start (terminal only, under a second)
   [[ "$UI_TTY" == yes ]] || return 0
-  local -a art=(
-    "   ███████╗███████╗██████╗ ██╗   ██╗███████╗██████╗ "
-    "   ██╔════╝██╔════╝██╔══██╗██║   ██║██╔════╝██╔══██╗"
-    "   ███████╗█████╗  ██████╔╝██║   ██║█████╗  ██████╔╝"
-    "   ╚════██║██╔══╝  ██╔══██╗╚██╗ ██╔╝██╔══╝  ██╔══██╗"
-    "   ███████║███████╗██║  ██║ ╚████╔╝ ███████╗██║  ██║"
-    "   ╚══════╝╚══════╝╚═╝  ╚═╝  ╚═══╝  ╚══════╝╚═╝  ╚═╝")
-  local -a grad=(51 45 39 33 63 99); local i
+  # block letters (6 rows each); colour per letter: "All" cyan→blue, "in" violet, "One" pink→orange
+  local -a A=(" █████╗ " "██╔══██╗" "███████║" "██╔══██║" "██║  ██║" "╚═╝  ╚═╝")
+  local -a L=("██╗     " "██║     " "██║     " "██║     " "███████╗" "╚══════╝")
+  local -a I=("██╗" "██║" "██║" "██║" "██║" "╚═╝")
+  local -a N=("███╗   ██╗" "████╗  ██║" "██╔██╗ ██║" "██║╚██╗██║" "██║ ╚████║" "╚═╝  ╚═══╝")
+  local -a O=(" ██████╗ " "██╔═══██╗" "██║   ██║" "██║   ██║" "╚██████╔╝" " ╚═════╝ ")
+  local -a E=("███████╗" "██╔════╝" "█████╗  " "██╔══╝  " "███████╗" "╚══════╝")
+  local -a word=(A L L I N O N E) col=(51 45 39 141 177 205 209 214) shade=(30 24 25 54 90 125 130 136)
+  local r k letter row line
   echo
-  for i in "${!art[@]}"; do echo -e "\e[38;5;${grad[i]}m${art[i]}${u_0}"; sleep 0.05; done
-  local tag="   M A N A G E R   ·   Jitsi · ownCloud · VPN · Hardening   ·   v${MGR_VERSION}"
-  for (( i = 0; i < ${#tag}; i += 3 )); do printf '\r%b%s%b' "$u_m" "${tag:0:i}" "$u_0"; sleep 0.01; done
-  printf '\r%b%s%b\n' "$u_m" "$tag" "$u_0"
+  for (( r = 0; r < 6; r++ )); do
+    line="   "
+    for k in "${!word[@]}"; do
+      letter=${word[k]}; row="${letter}[$r]"; row=${!row}
+      # solid blocks in the letter's colour, the shadow strokes in a darker tone of it
+      line+="\e[38;5;${shade[k]}m${row//█/\\e[38;5;${col[k]}m█\\e[38;5;${shade[k]}m}"
+    done
+    echo -e "${line}${u_0}"; sleep 0.04
+  done
+  local -a g=(51 45 39 33 63 99 135 171 207 205 209 214) bar="" i
+  for (( i = 0; i < 66; i++ )); do bar+="\e[38;5;${g[i * ${#g[@]} / 66]}m━"; done
+  echo -e "   ${bar}${u_0}"
+  local tag="   ✦ A L L - I N - O N E   ·   S E R V E R   M A N A G E R   ·   v${MGR_VERSION}"
+  printf '%b%s%b\n' "\e[1;38;5;213m" "$tag" "$u_0"
+  echo -e "   \e[38;5;51m◆ Jitsi Meet\e[0m  \e[38;5;141m◆ ownCloud\e[0m  \e[38;5;205m◆ WireGuard / OpenVPN\e[0m  \e[38;5;214m◆ Hardening\e[0m  \e[38;5;48m◆ Firewall\e[0m"
 }
 randpw() { # 20 random alphanumerics; finite input, so no SIGPIPE under 'set -o pipefail'
   local p=""
@@ -445,7 +501,8 @@ edge_apply() { # edge_apply [without-owncloud] -> proxy matches the web apps; 0 
        note "Stop or reconfigure that software yourself, then retry."; return 1 ;;
   esac
   compose_at "$EDGE_DIR" up -d --remove-orphans || return 1
-  for i in 1 2 3 4 5 6 7 8 9 10; do is_edge_running && return 0; sleep 1; done
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    is_edge_running && { gate_pass "Shared web proxy" "running on ports 80/443"; return 0; }; sleep 1; done
   warn "The shared web proxy did not start (docker logs $EDGE_CTR)."; return 1
 }
 edge_remove() { # no web app left: stop the proxy (certificates are kept for a later reinstall)
@@ -863,7 +920,8 @@ gate_dns() { # gate_dns DOMAIN PUBLIC_IPV4 -> 0 when Let's Encrypt can reach thi
       note "Let's Encrypt tries IPv6 first — delete that AAAA record or point it to this server."; bad=1
     fi
   fi
-  [[ $bad -eq 0 ]] && log "DNS OK: $d → $ip4"
+  if [[ $bad -eq 0 ]]; then gate_pass "DNS $d" "points to this server ($ip4)"
+  else gate_fail "DNS $d" "not ready for Let's Encrypt (see above)"; fi
   return $bad
 }
 gate_dns_interactive() { # gate_dns_interactive PUBLIC_IPV4 ALT_LABEL DOMAIN... -> 0 go on | 1 cancel | 2 ALT chosen
@@ -883,8 +941,10 @@ gate_dns_interactive() { # gate_dns_interactive PUBLIC_IPV4 ALT_LABEL DOMAIN... 
     fi
     case $dr in
       1) continue ;;
-      2) return 2 ;;
-      3) warn "Continuing with DNS warnings — the certificate request may fail."; return 0 ;;
+      2) for d in "$@"; do [[ "$(gate_status "DNS $d")" == FAIL ]] && gate_warn "DNS $d" "skipped — self-signed certificate chosen"; done
+         return 2 ;;
+      3) for d in "$@"; do [[ "$(gate_status "DNS $d")" == FAIL ]] && gate_warn "DNS $d" "continued anyway — the certificate request may fail"; done
+         warn "Continuing with DNS warnings — the certificate request may fail."; return 0 ;;
       *) return 1 ;;
     esac
   done
@@ -892,15 +952,17 @@ gate_dns_interactive() { # gate_dns_interactive PUBLIC_IPV4 ALT_LABEL DOMAIN... 
 gate_docker() { # Docker Engine running + compose plugin present (installs the plugin if missing)
   if ! docker info >/dev/null 2>&1; then
     systemctl enable --now docker >/dev/null 2>&1 || true
-    docker info >/dev/null 2>&1 || { warn "Docker Engine is not running (systemctl status docker)."; return 1; }
+    docker info >/dev/null 2>&1 || { warn "Docker Engine is not running (systemctl status docker)."
+      gate_fail "Docker Engine" "not running"; return 1; }
   fi
   if ! docker compose version >/dev/null 2>&1; then
     log "Docker Compose plugin missing — installing it."
     DEBIAN_FRONTEND=noninteractive apt-get install -y docker-compose-plugin >/dev/null 2>&1 \
       || DEBIAN_FRONTEND=noninteractive apt-get install -y docker-compose-v2 >/dev/null 2>&1 || true
-    docker compose version >/dev/null 2>&1 || { warn "'docker compose' is not available — install docker-compose-plugin."; return 1; }
+    docker compose version >/dev/null 2>&1 || { warn "'docker compose' is not available — install docker-compose-plugin."
+      gate_fail "Docker Engine" "the compose plugin is missing"; return 1; }
   fi
-  log "Docker OK: $(docker --version | cut -d, -f1), compose $(docker compose version --short 2>/dev/null)"
+  gate_pass "Docker Engine" "$(docker --version | cut -d, -f1), compose $(docker compose version --short 2>/dev/null)"
 }
 domain_in_use() { # domain_in_use DOMAIN -> prints the app already using that domain on this server
   if is_jitsi_installed && [[ "$(jitsi_domain)" == "$1" ]]; then echo "Jitsi Meet"; return 0; fi
@@ -910,6 +972,8 @@ domain_in_use() { # domain_in_use DOMAIN -> prints the app already using that do
   return 1
 }
 install_stop() { # install_stop "Component" "step" ["hint"] -> clear message; nothing after the failed step runs
+  gate_fail "$2" "failed — the job stopped here"
+  gate_summary "$1 (stopped)"
   warn "$1 installation stopped at: $2. Later steps were NOT run."
   [[ -n "${3:-}" ]] && note "$3"
   audit "INSTALL $1 STOPPED at: $2"
@@ -931,7 +995,8 @@ jitsi_gate_config() { # the .env, proxy routing and privacy file the install jus
     || { warn "Config: meeting-roles module (admins / users / guests) missing"; bad=1; }
   jitsi_admins | grep -q . || { warn "Config: no admin account listed in $(jitsi_admins_file)"; bad=1; }
   if ! jdc config --quiet 2>/dev/null; then warn "Config: 'docker compose config' rejects the Jitsi configuration"; bad=1; fi
-  [[ $bad -eq 0 ]] && log "Configuration OK."
+  if [[ $bad -eq 0 ]]; then gate_pass "Jitsi configuration" "settings, proxy routing, meeting roles, privacy preset, admin list"
+  else gate_fail "Jitsi configuration" "see the messages above"; fi
   return $bad
 }
 jitsi_backend_ok() { # Prosody, Jicofo and the videobridge are connected (Jicofo sees a working bridge)
@@ -943,16 +1008,23 @@ jitsi_wait_ready() { # jitsi_wait_ready SINCE [SECONDS] -> 0 ready | 1 not ready
   d=$(jitsi_domain); tls=$(jitsi_tls)
   [[ $tls == letsencrypt ]] && kind="Let's Encrypt certificate"
   while (( t < max )); do
-    if [[ $tls == letsencrypt ]] && edge_le_failed "$d" "$since"; then return 2; fi
+    if [[ $tls == letsencrypt ]] && edge_le_failed "$d" "$since"; then
+      gate_fail "Certificate $d" "Let's Encrypt refused (reason below)"; return 2; fi
     if [[ $be != yes ]] && jitsi_backend_ok; then
-      be=yes; log "Backend OK: Prosody, Jicofo and the videobridge are connected."; fi
+      be=yes; gate_pass "Jitsi backend" "Prosody, Jicofo and the videobridge are connected"; fi
     if [[ $web != yes ]] && edge_https_ok "$d" "$tls"; then
-      web=yes; log "HTTPS OK: https://$d answers through the shared proxy ($kind)."; fi
-    [[ $be == yes && $web == yes ]] && return 0
+      web=yes; gate_pass "Jitsi HTTPS" "https://$d answers through the shared proxy ($kind)"; fi
+    if [[ $be == yes && $web == yes ]]; then
+      if [[ $tls == letsencrypt ]]; then gate_pass "Certificate $d" "Let's Encrypt, trusted"
+      else gate_warn "Certificate $d" "self-signed — browsers show a warning"; fi
+      return 0
+    fi
     ui_wait 5 "Waiting for Jitsi to be ready (backend=$be https=$web)"; t=$(( t + 5 ))
   done
   st=$(jdc ps -a --format '   {{.Service}}: {{.State}} {{.Status}}' 2>/dev/null || true)
   warn "Jitsi Meet was not ready after ${max}s (backend=$be https=$web)."
+  [[ $be == yes ]] || gate_fail "Jitsi backend" "Prosody, Jicofo or the videobridge not connected after ${max}s"
+  [[ $web == yes ]] || gate_fail "Jitsi HTTPS" "https://$d did not answer through the proxy after ${max}s"
   [[ -n "$st" ]] && echo "$st"
   note "Logs: cd $JITSI_BASE_DIR/current && docker compose logs --tail=50 web prosody jicofo jvb ; docker logs $EDGE_CTR"
   return 1
@@ -1028,6 +1100,7 @@ EOF
     case $r in 1) break;; 2) continue;; 0) return 0;; esac
   done
   local pub_ip; pub_ip=$(public_ipv4)
+  gate_reset
   ui_step 1 6 "Pre-checks (DNS for Let's Encrypt, ports 80/443)"
   if [[ "$ENABLE_LETSENCRYPT" == "yes" ]]; then
     local gd=0; gate_dns_interactive "$pub_ip" "Use a self-signed certificate instead (testing only)" "$JITSI_DOMAIN" || gd=$?
@@ -1118,7 +1191,7 @@ EOF
     note "Check: cd $JITSI_BASE_DIR/current && docker compose logs --tail=50 prosody"
     jitsi_install_stop "creating the admin account"; return 0
   fi
-  log "Admin account '$ADMIN_USER' created and verified."
+  gate_pass "Jitsi admin account" "'$ADMIN_USER' exists in Prosody and is a moderator"
   audit "JITSI installed tag=$tag domain=$JITSI_DOMAIN admin=$ADMIN_USER"
 
   # Session-erase engine (1d)
@@ -1163,11 +1236,12 @@ EOF
       warn "The session-erase timer did not start (systemctl status jitsi-privacy-wipe.timer)."
       jitsi_install_stop "session-erase timer"; return 0
     fi
-    log "Session-erase timer active (every 30 min when idle; user accounts preserved)."
+    gate_pass "Session-erase timer" "active (every 30 min when idle; accounts kept)"
   fi
 
   local url="https://$JITSI_DOMAIN"
   [[ "$ENABLE_LETSENCRYPT" == "no" ]] && url="https://$JITSI_DOMAIN (self-signed certificate — browser warning)"
+  gate_summary "Jitsi Meet install"
   save_report "jitsi-install" <<EOF
 =========================================================
  JITSI MEET — INSTALLATION REPORT   $(date '+%F %H:%M %Z')
@@ -1188,6 +1262,8 @@ EOF
 $(cd "$JITSI_BASE_DIR/current" && docker compose ps --format '   {{.Service}}: {{.Status}}' 2>/dev/null)
  Manage users    : Jitsi Meet → Users & admins
  Upgrade         : cd $JITSI_BASE_DIR/current && docker compose pull && docker compose up -d
+ Validation      :
+$(gate_summary_plain)
 =========================================================
 EOF
   pause
@@ -1333,11 +1409,13 @@ vpn_gate() { # vpn_gate wireguard|openvpn -> service up, port listening, interfa
   [[ "$(sysctl -n net.ipv4.ip_forward 2>/dev/null)" == 1 ]] \
     || { warn "$name: IPv4 forwarding is OFF — VPN clients would get no internet."; bad=1; }
   fw_sync >/dev/null || { warn "$name: firewall rule for $proto/$port is missing."; bad=1; }
-  [[ $bad -eq 0 ]] && log "$name verified: service running, $proto/$port listening, interface up, forwarding on, firewall rule present."
+  if [[ $bad -eq 0 ]]; then gate_pass "$name" "service running, $proto/$port listening, interface up, forwarding on, firewall rule"
+  else gate_fail "$name" "not fully working (see the messages above)"; fi
   return $bad
 }
 
 wg_install() {
+  gate_reset
   title "WireGuard VPN — installation (hwdsl2/wireguard-install, embedded)"
   if is_ovpn_installed; then warn "OpenVPN is installed — only one VPN can be installed. Uninstall it first."; pause; return 0; fi
   note "The guided installer asks: server address, VPN port, FIRST CLIENT NAME, client DNS."
@@ -1359,6 +1437,7 @@ wg_install() {
   c2c=$(wg_c2c_state)
   audit "WG installed port=$port first_client=$first c2c=$c2c"
 
+  gate_summary "WireGuard install"
   save_report "wireguard-install" <<EOF
 =========================================================
  WIREGUARD — INSTALLATION REPORT   $(date '+%F %H:%M %Z')
@@ -1371,6 +1450,8 @@ wg_install() {
  Client config  : $cdir/$first.conf
  Server config  : $WG_CONF
  Manage         : main menu 3 (add / list / QR / remove clients, client-to-client, uninstall)
+ Validation      :
+$(gate_summary_plain)
 =========================================================
 EOF
   title "First VPN client '$first' — scan this QR with the WireGuard app"
@@ -1545,6 +1626,7 @@ ovpn_show_file() { # path + copy command + optional on-screen view
 }
 
 ovpn_install() {
+  gate_reset
   title "OpenVPN — installation (angristan/openvpn-install, embedded)"
   if is_wg_installed; then warn "WireGuard is installed — only one VPN can be installed. Uninstall it first."; pause; return 0; fi
   ensure_base_pkgs
@@ -1659,6 +1741,7 @@ EOF
   printf 'CLIENT_DAYS=%s\nHAD_UNBOUND=%s\n' "$cdays" "$had_unbound" > "$STATE_DIR/openvpn.state"
   audit "OVPN installed $proto/$port dns=$dns tls=$tls first_client=$client pw=$usepw c2c=$(ovpn_c2c_state)"
 
+  gate_summary "OpenVPN install"
   save_report "openvpn-install" <<EOF
 =========================================================
  OPENVPN — INSTALLATION REPORT   $(date '+%F %H:%M %Z')
@@ -1675,6 +1758,8 @@ EOF
  Server config  : $OVPN_CONF
  Installer log  : $OVPN_LOG
  Manage         : main menu 3 (clients, connections, renew, revoke, client-to-client, uninstall)
+ Validation      :
+$(gate_summary_plain)
 =========================================================
 EOF
   title "First VPN client '$client'"
@@ -2085,9 +2170,9 @@ fw_verify() { # gate: every needed rule is present
     fw_rule_present "$rule" || { warn "Firewall: rule for $rule ($c) is missing."; bad=1; }
   done < <(fw_rules_wanted)
   if [[ $bad -eq 0 ]]; then
-    if ufw_active; then log "Firewall rules OK (UFW active)."
-    else log "Firewall rules OK (UFW is off — rules are ready for when it is enabled)."; fi
-  fi
+    if ufw_active; then gate_pass "Firewall rules" "every needed port allowed (UFW active)"
+    else gate_pass "Firewall rules" "every needed port allowed (UFW off — ready when enabled)"; fi
+  else gate_fail "Firewall rules" "some needed rules are missing (see above)"; fi
   return $bad
 }
 opt_firewall() {
@@ -2101,6 +2186,7 @@ opt_firewall() {
 
 #=== SSH → VPN-only lockdown ====================================================
 opt_lockdown() {
+  gate_reset
   hdr "Restrict SSH to VPN clients only"
   if is_lockdown_active; then
     log "Lockdown is already active."
@@ -2138,12 +2224,14 @@ opt_lockdown() {
     ufw allow "$ssh_port/tcp" comment 'SSH' >/dev/null 2>&1 || true; ufw reload >/dev/null 2>&1 || true
     install_stop "SSH lockdown" "verifying the VPN-only rule"; return 0
   fi
+  gate_pass "SSH VPN-only rule" "SSH $ssh_port/tcp allowed only from $vnet"
   local still; still=$(ssh_public_rules "$ssh_port")
   if [[ -n "$still" ]]; then
     warn "These firewall rules STILL allow SSH from anywhere — remove them by hand (ufw status numbered):"
     printf '      %s\n' "${still//$'\n'/$'\n      '}"
   fi
   audit "LOCKDOWN applied ssh_port=$ssh_port vpn=$vname subnet=$vnet"
+  gate_summary "SSH lockdown"
   save_report "ssh-lockdown" <<EOF
 =========================================================
  SSH VPN-ONLY LOCKDOWN — APPLIED   $(date '+%F %H:%M %Z')
@@ -2151,6 +2239,8 @@ opt_lockdown() {
  SSH port       : $ssh_port  — reachable ONLY from $vnet ($vname)
  Connect        : start $vname, then: ssh <user>@$vgw -p $ssh_port
  Rollback       : ufw allow $ssh_port/tcp && ufw reload  (via provider console)
+ Validation      :
+$(gate_summary_plain)
 =========================================================
 EOF
   pause
@@ -2158,6 +2248,7 @@ EOF
 
 #=== Harden Ubuntu (24.04 / 26.04) ==============================================
 opt_os_harden() {
+  gate_reset
   hdr "Harden Ubuntu $(. /etc/os-release; echo "${VERSION_ID:-}") OS"
   if is_os_hardened; then
     log "Already hardened on: $(cat "$STATE_DIR/os_hardened")"
@@ -2283,9 +2374,10 @@ EOF
   if ! systemctl is-active --quiet fail2ban || ! fail2ban-client status sshd >/dev/null 2>&1; then
     install_stop "OS hardening" "fail2ban sshd jail" "Check: systemctl status fail2ban ; fail2ban-client status"; return 0
   fi
-  log "Hardening verified: SSH listening on $SSH_PORT, UFW active, fail2ban sshd jail running."
+  gate_pass "OS hardening" "SSH listening on $SSH_PORT, UFW active, fail2ban sshd jail running"
   date '+%F %H:%M' > "$STATE_DIR/os_hardened"
   audit "OS hardened ssh_port=$SSH_PORT root=$DISABLE_ROOT_SSH passwords=$DISABLE_SSH_PASSWORDS"
+  gate_summary "OS hardening"
   save_report "os-hardening" <<EOF
 =========================================================
  OS HARDENING — REPORT   $(date '+%F %H:%M %Z')
@@ -2297,6 +2389,8 @@ EOF
  Firewall (UFW) :
 $(ufw status | sed 's/^/   /')
  Manage fail2ban: Server security → Fail2ban
+ Validation      :
+$(gate_summary_plain)
 =========================================================
 EOF
   pause
@@ -2501,7 +2595,10 @@ oc_up() { # create ownCloud's networks, attach the shared proxy to them, then st
   if [[ -n "$(oc_env COLLABORA)" ]] && ! oc_collab_ok; then
     log "Restarting the collaboration service with its ownCloud-network address."
     compose_at "$OCIS_DIR" up -d --force-recreate --no-deps collaboration || return 1
-    oc_collab_ok || warn "The collaboration service did not take its ownCloud-network address — documents may not open."
+  fi
+  if [[ -n "$(oc_env COLLABORA)" ]]; then
+    if oc_collab_ok; then gate_pass "Collaboration service" "reachable by ownCloud (documents open)"
+    else gate_fail "Collaboration service" "not reachable by ownCloud — documents would not open"; fi
   fi
 }
 edge_wait_cert() { # edge_wait_cert DOMAIN SINCE -> 0 trusted | 1 not in time | 2 Let's Encrypt refused
@@ -2520,10 +2617,12 @@ edge_cert_gate() { # edge_cert_gate DOMAIN [SINCE] -> 0 trusted certificate | 1 
   while true; do
     rc=0; edge_wait_cert "$d" "$since" || rc=$?
     case $rc in
-      0) log "Certificate OK: https://$d (Let's Encrypt, trusted)."; return 0 ;;
-      1) warn "No trusted certificate for $d after 3 minutes."; note "Check: docker logs $EDGE_CTR"; return 1 ;;
+      0) gate_pass "Certificate $d" "Let's Encrypt, trusted"; return 0 ;;
+      1) warn "No trusted certificate for $d after 3 minutes."; note "Check: docker logs $EDGE_CTR"
+         gate_fail "Certificate $d" "no trusted certificate after 3 minutes"; return 1 ;;
     esac
     edge_le_diagnose "$d" "$since" "$ip4"
+    gate_fail "Certificate $d" "Let's Encrypt refused (reason above)"
     choose r "Certificate request for $d failed — what now?" "Stop here" \
       "Retry the certificate request (after fixing the cause above)"
     [[ $r -eq 1 ]] || return 1
@@ -2569,10 +2668,11 @@ oc_wait_ready() { # oc_wait_ready DOMAIN -> waits up to ~3 min for the web UI
   local i code
   for i in $(seq 1 36); do
     code=$(oc_url_code "$1")
-    [[ "$code" =~ ^(200|301|302|303|401)$ ]] && return 0
+    [[ "$code" =~ ^(200|301|302|303|401)$ ]] && { gate_pass "ownCloud web UI" "https://$1 answers"; return 0; }
     (( i % 6 == 0 )) && log "Waiting for ownCloud to come up ($((i * 5))s)..."
     ui_wait 5 "Waiting for ownCloud to answer on https://$1"
   done
+  gate_fail "ownCloud web UI" "no answer on https://$1 after 3 minutes (last HTTP code: ${code:-none})"
   return 1
 }
 prompt_oc_password() { # sets PASS_RESULT; single quotes are refused (they would break .env quoting)
@@ -2760,9 +2860,10 @@ oc_kc_wait_ready() { # Keycloak answers its login discovery document through the
   for i in $(seq 1 48); do
     o=$(curl -fsk --noproxy '*' --max-time 5 --resolve "$kc:443:127.0.0.1" \
       "https://$kc/realms/oCIS/.well-known/openid-configuration" 2>/dev/null || true)
-    grep -q "\"issuer\":\"https://$kc/realms/oCIS\"" <<<"$o" && return 0
+    grep -q "\"issuer\":\"https://$kc/realms/oCIS\"" <<<"$o" && { gate_pass "Login server" "Keycloak answers on https://$kc"; return 0; }
     ui_wait 5 "Waiting for the Keycloak login server on https://$kc"
   done
+  gate_fail "Login server" "Keycloak did not answer on https://$kc within 4 minutes"
   return 1
 }
 oc_kc_verify() { # gates after the first start: no demo accounts, ownCloud uses Keycloak, admin console not public
@@ -2775,7 +2876,8 @@ oc_kc_verify() { # gates after the first start: no demo accounts, ownCloud uses 
   [[ "$code" == 403 ]] || { warn "Keycloak's admin console answered $code from outside the VPN (expected 403)."; bad=1; }
   local comps; comps=$(kc_adm get components -r oCIS -q name=owncloud-users --fields id 2>/dev/null || true)
   grep -q '"id"' <<<"$comps" || { warn "Keycloak is not connected to ownCloud's user directory (admin-screen accounts could not sign in)."; bad=1; }
-  [[ $bad -eq 0 ]] && log "Login server OK: ownCloud signs in through https://$kc, OTP required, no demo accounts, admin console VPN-only."
+  if [[ $bad -eq 0 ]]; then gate_pass "Two-factor login" "ownCloud signs in via https://$kc; code required; no demo accounts; console VPN-only"
+  else gate_fail "Two-factor login" "see the messages above"; fi
   return $bad
 }
 oc_kc_users_menu() {
@@ -2985,6 +3087,7 @@ EOF
     case $r in 1) break ;; 2) continue ;; 0) return 0 ;; esac
   done
 
+  gate_reset
   ui_step 1 5 "Pre-checks (DNS for Let's Encrypt, ports 80/443)"
   local doms=("$OC_DOMAIN"); [[ "$OC_OFFICE" == collabora ]] && doms+=("$OC_OFFICE_DOMAIN")
   [[ "$OC_MFA" == yes ]] && doms+=("$OC_KC_DOMAIN")
@@ -3100,19 +3203,20 @@ EOF
   if [[ "$OC_MFA" == yes ]]; then
     oc_kc_wait_ready || { warn "The Keycloak login server did not answer on https://$OC_KC_DOMAIN."
       note "Logs: cd $OCIS_DIR && docker compose logs --tail=50 keycloak postgres"; oc_install_stop "login server start"; return 0; }
-    log "Login server OK: Keycloak answers on https://$OC_KC_DOMAIN."
+    gate_pass "Login server" "Keycloak answers on https://$OC_KC_DOMAIN"
     edge_cert_gate "$OC_KC_DOMAIN" "$since" || { oc_install_stop "TLS certificate for $OC_KC_DOMAIN"; return 0; }
     if ! kc_user_exists admin; then
       kc_user_add admin "$OC_ADMIN_PASS" "$OC_EMAIL" "ownCloud Admin" admin \
         || { oc_install_stop "creating the 'admin' login in Keycloak"; return 0; }
     fi
     kc_user_exists admin || { oc_install_stop "verifying the 'admin' login in Keycloak"; return 0; }
-    log "Keycloak account 'admin' ready (ownCloud administrator; sets up its code at first login)."
+    gate_pass "Keycloak admin account" "'admin' — ownCloud administrator, sets up its code at first login"
     kc_link_directory || { oc_install_stop "connecting Keycloak to ownCloud's user directory"; return 0; }
+    gate_pass "Admin-screen accounts" "Keycloak reads ownCloud's user directory (read-only)"
   fi
   oc_wait_ready "$OC_DOMAIN" || { warn "ownCloud's web UI did not answer on https://$OC_DOMAIN."
     note "Logs: ownCloud menu → Info, URLs & logs"; oc_install_stop "web UI check"; return 0; }
-  ready="yes"; log "Web UI OK: https://$OC_DOMAIN answers."
+  ready="yes"; gate_pass "ownCloud web UI" "https://$OC_DOMAIN answers"
   edge_cert_gate "$OC_DOMAIN" "$since" || { oc_install_stop "TLS certificate for $OC_DOMAIN"; return 0; }
   tls="trusted (Let's Encrypt)"
   if [[ "$OC_OFFICE" == "collabora" ]]; then
@@ -3123,20 +3227,21 @@ EOF
       ui_wait 5 "Waiting for Collabora Online to become healthy"
     done
     [[ "$h" == healthy ]] || { warn "Collabora Online is not healthy (status: ${h:-not running})."; oc_install_stop "Collabora health check"; return 0; }
-    log "Collabora OK: container healthy."
+    gate_pass "Collabora" "container healthy"
     oc_collab_ok || { warn "The collaboration service is not reachable by ownCloud — documents would not open."
       oc_install_stop "collaboration service network check"; return 0; }
-    log "Collaboration service OK: reachable by ownCloud (documents can open)."
+    gate_pass "Collaboration service" "reachable by ownCloud (documents open)"
     edge_cert_gate "$OC_OFFICE_DOMAIN" "$since" || { oc_install_stop "TLS certificate for $OC_OFFICE_DOMAIN"; return 0; }
     local irc=0; oc_verify_isolation || irc=$?
     iso=$(oc_isolation_line)
     [[ $irc -eq 0 ]] || { warn "Office isolation check failed: $iso"; oc_install_stop "office isolation check"; return 0; }
-    log "Office isolation OK: $iso"
+    gate_pass "Office isolation" "$iso"
   fi
   if [[ "$OC_MFA" == yes ]]; then
     oc_kc_verify || { oc_install_stop "two-factor login check"; return 0; }
   fi
   audit "OWNCLOUD installed and verified domain=$OC_DOMAIN mfa=$OC_MFA"
+  gate_summary "ownCloud install"
   save_report "owncloud-install" <<EOF
 =========================================================
  OWNCLOUD INFINITE SCALE — INSTALLATION REPORT   $(date '+%F %H:%M %Z')
@@ -3159,21 +3264,27 @@ EOF
  Containers      :
 $(cd "$OCIS_DIR" && docker compose ps --format '   {{.Service}}: {{.Status}}' 2>/dev/null)
  Manage          : main menu 2 (start/stop, admin password, isolation check, update)
+ Validation      :
+$(gate_summary_plain)
 =========================================================
 EOF
   pause
 }
 
 oc_start() { # start, then verify the web UI and its certificate through the shared proxy
+  gate_reset
   local since; since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   oc_up || { warn "ownCloud could not be started (details above)."; return 0; }
   if oc_kc_enabled; then
-    if oc_kc_wait_ready; then kc_link_directory || true
+    if oc_kc_wait_ready; then
+      if kc_link_directory; then gate_pass "Admin-screen accounts" "Keycloak reads ownCloud's user directory (read-only)"
+      else gate_fail "Admin-screen accounts" "Keycloak could not connect to ownCloud's user directory"; fi
     else warn "The Keycloak login server is not answering yet — sign-in will fail until it does."; fi
   fi
   if oc_wait_ready "$(oc_env OCIS_DOMAIN)" && edge_cert_gate "$(oc_env OCIS_DOMAIN)" "$since"; then
     log "ownCloud started and verified."; audit "START owncloud"
   else warn "ownCloud is not fully working — see the messages above."; fi
+  gate_summary "ownCloud start"
   return 0
 }
 
@@ -3506,8 +3617,10 @@ full_rollback() {
 
 #=== Group menus ================================================================
 jitsi_start() {
+  gate_reset
   if jitsi_start_verified; then log "Jitsi Meet started and verified."; audit "START jitsi"
   else warn "Jitsi Meet is not fully working — see the messages above."; fi
+  gate_summary "Jitsi Meet start"
   return 0
 }
 
@@ -3672,13 +3785,15 @@ main_menu() {
     ld=$(is_lockdown_active && echo on || echo off)
     echo
     if [[ "$UI_TTY" == yes ]]; then
-      local head=" ◆ SERVER MANAGER  v${MGR_VERSION}" host; host="$(hostname -s 2>/dev/null || echo server) · $(date '+%H:%M') "
+      # width is computed on the plain text; the coloured version is printed ("All" cyan, "in" violet, "One" pink)
+      local head=" ◆ AllinOne · Server Manager  v${MGR_VERSION}" host; host="$(hostname -s 2>/dev/null || echo server) · $(date '+%H:%M') "
       local gap=$(( 62 - ${#head} - ${#host} )); (( gap < 1 )) && gap=1
+      local chead=" ${u_k}◆${u_0} ${u_b}\e[38;5;51mAll\e[38;5;141min\e[38;5;205mOne${u_0} ${u_s}·${u_0} ${u_b}Server Manager${u_0}  ${u_m}v${MGR_VERSION}${u_0}"
       echo -e "  ${u_v}╭$(ui_rule 62 ─)╮${u_0}"
-      echo -e "  ${u_v}│${u_0}${u_k}${u_b}${head}${u_0}$(printf '%*s' "$gap" '')${u_s}${host}${u_0}${u_v}│${u_0}"
+      echo -e "  ${u_v}│${u_0}${chead}$(printf '%*s' "$gap" '')${u_s}${host}${u_0}${u_v}│${u_0}"
       echo -e "  ${u_v}╰$(ui_rule 62 ─)╯${u_0}"
     else
-      echo -e "${c_w}╔══════════════════ SERVER MANAGER  v${MGR_VERSION} ══════════════════╗${c_0}"
+      echo -e "${c_w}╔═══════════════ AllinOne · SERVER MANAGER  v${MGR_VERSION} ═══════════════╗${c_0}"
     fi
     # one set of rows, computed once; only the security/system wording and the row format differ per mode
     local -a labels=("Jitsi Meet" "ownCloud" "VPN" "Server security" "System") vals; local i

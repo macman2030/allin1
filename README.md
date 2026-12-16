@@ -162,6 +162,10 @@ The shared web proxy and install checks (added 16 Dec 2026) were tested with Doc
 
 Not covered: real IPv6 (Internet Protocol version 6) traffic (the test kernel had no IPv6; the IPv6 rules themselves were checked), a real WireGuard kernel module, real systemd and firewalld (stand-ins were used), and full installer runs on a real server. Test on a non-production server first.
 
+## Every step is checked
+
+Each install, start and security change verifies its steps before going on. Every check prints a coloured **PASS**, **WARN** (for example "continued anyway" or a self-signed certificate) or **FAIL** line, and the job ends with a **validation checklist** with a pass count. If a step fails, the job stops there and the checklist shows what passed and what failed. The same checklist is saved in the install report under `/root/jitsi-reports/`.
+
 ## Jitsi Meet accounts: admins, users and guests
 
 | Who | How they join | In the meeting |
