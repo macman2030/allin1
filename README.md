@@ -1,6 +1,6 @@
-# Allin1 — all-in-one server manager for Ubuntu 24.04
+# Allin1 — all-in-one server manager for Ubuntu 24.04 and 26.04
 
-Allin1 is a single interactive Bash script that sets up and runs a private server on **Ubuntu 24.04 LTS (Long-Term Support)**. From one menu you can install and manage:
+Allin1 is a single interactive Bash script that sets up and runs a private server on **Ubuntu 24.04 or 26.04 LTS (Long-Term Support)**. From one menu you can install and manage:
 
 - **Jitsi Meet** — private video meetings (in Docker)
 - **ownCloud Infinite Scale (oCIS)** — files and web office, with optional Collabora, Apache Tika search and ClamAV antivirus
@@ -29,7 +29,7 @@ The current version is **V11.0** (`Allin1.V11.sh`). Inside the script it calls i
 
 ## Requirements
 
-- Ubuntu 24.04 LTS (other versions are refused unless you pass `--force-os`, at your own risk)
+- Ubuntu 24.04 LTS or 26.04 LTS (other versions are refused unless you pass `--force-os`, at your own risk). 26.04 is accepted but has been tested less than 24.04
 - Root access (`sudo`)
 - An interactive terminal (TTY (teletypewriter)), for example a normal SSH session — the script will not run through a pipe or cron
 - Internet access to download packages and Docker images
@@ -49,7 +49,7 @@ sudo bash Allin1.V11.sh
 
 If the check does not print `OK`, do not run the file: download it again. The checksum (SHA-256, Secure Hash Algorithm 256-bit) catches a broken or incomplete download. It comes from this same repository, so it cannot protect you if the repository itself were changed by someone else.
 
-Options: `--help` shows the usage line, and `--force-os` runs it on a system other than Ubuntu 24.04.
+Options: `--help` shows the usage line, and `--force-os` runs it on a system other than Ubuntu 24.04 or 26.04.
 
 A suggested order for a new server:
 

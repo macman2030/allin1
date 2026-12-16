@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #===============================================================================
-# jitsi-wg-manager.sh — interactive server manager for Ubuntu 24.04 LTS
+# jitsi-wg-manager.sh — interactive server manager for Ubuntu 24.04 LTS and 26.04 LTS
 #   Jitsi Meet · ownCloud Infinite Scale
 #   VPN: WireGuard (hwdsl2) or OpenVPN (angristan) — both installers embedded
 #   OS hardening · Fail2ban · SSH VPN-only lockdown · Rollback
@@ -47,6 +47,7 @@ F2B_JAIL="/etc/fail2ban/jail.local"
 SSHD_DROPIN="/etc/ssh/sshd_config.d/99-hardening.conf"
 WIPE_SCRIPT="/usr/local/bin/jitsi-privacy-wipe.sh"
 FORCE_OS="no"; OS_CODENAME="noble"
+SUPPORTED_UBUNTU="24.04 26.04"   # Ubuntu LTS releases this manager accepts without --force-os
 
 #=== Helpers ====================================================================
 c_g="\e[32m"; c_y="\e[33m"; c_r="\e[31m"; c_b="\e[36m"; c_w="\e[1m"; c_0="\e[0m"
@@ -221,10 +222,12 @@ preflight() {
   mkdir -p "$STATE_DIR" "$REPORT_DIR"; chmod 700 "$REPORT_DIR"
   [[ -f "$LOG" ]] || install -m 600 /dev/null "$LOG"; chmod 600 "$LOG"
   . /etc/os-release; OS_CODENAME="${VERSION_CODENAME:-noble}"
-  if [[ "$ID" != "ubuntu" || "$VERSION_ID" != "24.04" ]]; then
+  if [[ "$ID" != "ubuntu" || " $SUPPORTED_UBUNTU " != *" ${VERSION_ID:-} "* ]]; then
     [[ "$FORCE_OS" == "yes" ]] \
       && warn "Unsupported OS ($ID ${VERSION_ID:-?}) — continuing (--force-os)." \
-      || die "Designed for Ubuntu 24.04 LTS (found $ID ${VERSION_ID:-?}). Use --force-os to override."
+      || die "Designed for Ubuntu 24.04 or 26.04 LTS (found $ID ${VERSION_ID:-?}). Use --force-os to override."
+  elif [[ "$VERSION_ID" == "26.04" ]]; then
+    note "Ubuntu 26.04 LTS: supported, but tested less than 24.04 — report anything that misbehaves."
   fi
   extract_embedded_vpn
 }
@@ -1979,9 +1982,9 @@ EOF
   pause
 }
 
-#=== Harden Ubuntu 24.04 ========================================================
+#=== Harden Ubuntu (24.04 / 26.04) ==============================================
 opt_os_harden() {
-  hdr "Harden Ubuntu 24.04 OS"
+  hdr "Harden Ubuntu $(. /etc/os-release; echo "${VERSION_ID:-}") OS"
   if is_os_hardened; then
     log "Already hardened on: $(cat "$STATE_DIR/os_hardened")"
     local re; ask_yn re "Re-apply / refresh hardening settings?" "no"
