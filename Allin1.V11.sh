@@ -2613,12 +2613,35 @@ oc_collab_ok() { # the collaboration service listens on its ocis-net name, so ow
   local addr; addr=$(cd "$OCIS_DIR" && docker compose exec -T collaboration printenv COLLABORATION_GRPC_ADDR </dev/null 2>/dev/null || true)
   [[ "${addr//$'\r'/}" == collaboration-ocis:9301 ]]
 }
+oc_idm_listening() { # ownCloud's user directory answers on its network port (needed by Keycloak and ownCloud)
+  local o; o=$(cd "$OCIS_DIR" && docker compose exec -T ocis sh -c 'netstat -tln 2>/dev/null' </dev/null 2>/dev/null || true)
+  grep -q ':9235 ' <<<"$o"
+}
+oc_idm_prepare() { # the directory's data folder must exist before its first start
+  # (it is normally created as a side effect of generating its own certificate, which the
+  #  manager now supplies) — created as ownCloud's own user, in its data volume or folder
+  compose_at "$OCIS_DIR" run --rm --no-deps -T --entrypoint mkdir ocis -p /var/lib/ocis/idm </dev/null >/dev/null 2>&1
+}
 oc_up() { # create ownCloud's networks, attach the shared proxy to them, then start
   oc_collab_config
   if [[ -n "$(oc_env KEYCLOAK)" ]]; then oc_kc_override || return 1; fi
   compose_at "$OCIS_DIR" create || return 1
+  if [[ -n "$(oc_env KEYCLOAK)" ]]; then
+    oc_idm_prepare || { warn "Could not prepare the user directory's data folder."; gate_fail "User directory" "data folder could not be created"; return 1; }
+  fi
   edge_apply || return 1
   compose_at "$OCIS_DIR" up -d || return 1
+  if [[ -n "$(oc_env KEYCLOAK)" ]]; then   # wait for the directory; an earlier failed start needs one restart
+    local i ok=no
+    for i in $(seq 1 24); do oc_idm_listening && { ok=yes; break; }; ui_wait 5 "Waiting for ownCloud's user directory"; done
+    if [[ $ok == no ]]; then
+      log "Restarting ownCloud once so its user directory starts."
+      compose_at "$OCIS_DIR" restart ocis || return 1
+      for i in $(seq 1 24); do oc_idm_listening && { ok=yes; break; }; ui_wait 5 "Waiting for ownCloud's user directory"; done
+    fi
+    if [[ $ok == yes ]]; then gate_pass "User directory" "ownCloud's directory is running and reachable by Keycloak (LDAPS)"
+    else gate_fail "User directory" "not running — see: docker compose logs ocis | grep idm"; return 1; fi
+  fi
   if [[ -n "$(oc_env COLLABORA)" ]] && ! oc_collab_ok; then
     log "Restarting the collaboration service with its ownCloud-network address."
     compose_at "$OCIS_DIR" up -d --force-recreate --no-deps collaboration || return 1
@@ -2807,6 +2830,10 @@ kc_adm() { # Keycloak's admin CLI inside its container (signs in as the bootstra
       --password "$(oc_env KEYCLOAK_ADMIN_PASSWORD)" --config "$cfg" </dev/null >/dev/null 2>&1) || return 1
   (cd "$OCIS_DIR" && docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@" --config "$cfg" </dev/null)
 }
+kc_directory_ok() { # Keycloak can search ownCloud's user directory (a user search goes through the LDAP link)
+  local o; o=$(kc_adm get users -r oCIS -q search=admin -q max=5 --fields username 2>&1) || return 1
+  grep -q '"username"' <<<"$o"
+}
 kc_user_table() { # "username<TAB>here|owncloud" — owncloud = account created in ownCloud's admin screen
   kc_adm get users -r oCIS -q max=2000 --fields username,federationLink 2>/dev/null \
     | python3 -c 'import json,sys
@@ -2836,6 +2863,8 @@ kc_link_directory() { # Keycloak signs in accounts created in ownCloud's admin s
   fi
   # every account gets regular ownCloud access (admins get ocisAdmin on top); without a role ownCloud refuses the login
   kc_adm add-roles -r oCIS --rname default-roles-ocis --rolename ocisUser >/dev/null 2>&1 || true
+  # the built-in 'admin' account stays an ownCloud administrator whichever side Keycloak finds it on
+  kc_is_admin admin || kc_adm add-roles -r oCIS --uusername admin --rolename ocisAdmin >/dev/null 2>&1 || true
   # the one-time code is required for everyone, not only for accounts that already set one up
   fl=$(kc_adm get authentication/flows/browser/executions -r oCIS 2>/dev/null || true)
   # (Keycloak's built-in flow can't be reordered, but an update may set "priority": the code step goes
@@ -2903,6 +2932,7 @@ oc_kc_verify() { # gates after the first start: no demo accounts, ownCloud uses 
   [[ "$code" == 403 ]] || { warn "Keycloak's admin console answered $code from outside the VPN (expected 403)."; bad=1; }
   local comps; comps=$(kc_adm get components -r oCIS -q name=owncloud-users --fields id 2>/dev/null || true)
   grep -q '"id"' <<<"$comps" || { warn "Keycloak is not connected to ownCloud's user directory (admin-screen accounts could not sign in)."; bad=1; }
+  kc_directory_ok || { warn "Keycloak cannot read ownCloud's user directory (no account could be found)."; bad=1; }
   if [[ $bad -eq 0 ]]; then gate_pass "Two-factor login" "ownCloud signs in via https://$kc; code required; no demo accounts; console VPN-only"
   else gate_fail "Two-factor login" "see the messages above"; fi
   return $bad
@@ -3239,6 +3269,8 @@ EOF
     kc_user_exists admin || { oc_install_stop "verifying the 'admin' login in Keycloak"; return 0; }
     gate_pass "Keycloak admin account" "'admin' — ownCloud administrator, sets up its code at first login"
     kc_link_directory || { oc_install_stop "connecting Keycloak to ownCloud's user directory"; return 0; }
+    kc_directory_ok || { gate_fail "Admin-screen accounts" "Keycloak cannot read ownCloud's user directory"
+      oc_install_stop "Keycloak reading ownCloud's user directory"; return 0; }
     gate_pass "Admin-screen accounts" "Keycloak reads ownCloud's user directory (read-only)"
   fi
   oc_wait_ready "$OC_DOMAIN" || { warn "ownCloud's web UI did not answer on https://$OC_DOMAIN."
@@ -3306,6 +3338,8 @@ oc_start() { # start, then verify step by step; stops at the first failed check
   elif oc_kc_enabled && ! oc_kc_wait_ready; then step="login server (Keycloak)"
   elif oc_kc_enabled && ! kc_link_directory; then gate_fail "Admin-screen accounts" "Keycloak could not connect to ownCloud's user directory"
     step="connecting Keycloak to ownCloud's user directory"
+  elif oc_kc_enabled && ! kc_directory_ok; then gate_fail "Admin-screen accounts" "Keycloak cannot read ownCloud's user directory"
+    step="Keycloak reading ownCloud's user directory"
   else
     oc_kc_enabled && gate_pass "Admin-screen accounts" "Keycloak reads ownCloud's user directory (read-only)"
     if ! oc_wait_ready "$(oc_env OCIS_DOMAIN)"; then step="ownCloud web UI"
