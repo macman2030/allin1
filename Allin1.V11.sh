@@ -121,14 +121,23 @@ usage() { echo "Usage: sudo bash $0 [--force-os] [--help]  (interactive menu)"; 
 #   Renders options 1..N plus "0) BackLabel". Enter = 0 (back/cancel).
 choose() {
   local var=$1 title=$2 back=$3; shift 3
-  local opts=("$@") i ans pr
+  local opts=("$@") i ans pr def=0 mark
+  # Enter = the option labelled "(default)" / "(Recommended)"; in a wizard whose 0 cancels the
+  # installation, Enter never cancels: it takes option 1 when no option is labelled
+  for i in "${!opts[@]}"; do
+    if [[ "${opts[$i],,}" == *"(default)"* || "${opts[$i],,}" == *"(recommended"* ]]; then def=$((i+1)); break; fi
+  done
+  if [[ $def -eq 0 && "${back,,}" == *cancel* && ${#opts[@]} -gt 0 ]]; then def=1; fi
   echo; printf '  %b%s%b\n' "$u_b" "$title" "$u_0"
-  for i in "${!opts[@]}"; do printf "    %b%d)%b %s\n" "$u_k" "$((i+1))" "$u_0" "${opts[$i]}"; done
+  for i in "${!opts[@]}"; do
+    mark=""; [[ $((i+1)) -eq $def ]] && mark=" ${u_d}← default${u_0}"
+    printf "    %b%d)%b %s%b\n" "$u_k" "$((i+1))" "$u_0" "${opts[$i]}" "$mark"
+  done
   printf "    %b0) %s%b\n" "$u_s" "$back" "$u_0"
-  printf -v pr '  %b❯%b Select %b[0]%b: ' "$u_m" "$u_0" "$u_d" "$u_0"
-  [[ "$UI_TTY" == yes ]] || pr="  Select [0]: "
+  printf -v pr '  %b❯%b Select %b[%s]%b: ' "$u_m" "$u_0" "$u_d" "$def" "$u_0"
+  [[ "$UI_TTY" == yes ]] || pr="  Select [$def]: "
   while true; do
-    read -rp "$pr" ans || ans=""; ans=${ans:-0}
+    read -rp "$pr" ans || ans=""; ans=${ans:-$def}
     [[ "$ans" =~ ^[0-9]+$ && "$ans" -ge 0 && "$ans" -le ${#opts[@]} ]] \
       && { printf -v "$var" '%s' "$ans"; return; }
     echo "    Invalid — enter a number between 0 and ${#opts[@]}."
@@ -333,11 +342,12 @@ edge_import_acme() { # edge_import_acme FILE -> reuse certificates of an older o
   install -m 600 "$1" "$dst" && log "Reused existing Let's Encrypt certificates (no new request needed)."
 }
 edge_write() { # edge_write [without-owncloud] -> generate the proxy stack for what is installed/created now
-  local oc=no collab="" ocd
+  local oc=no collab="" ocd kc=""
   if [[ "${1:-}" != without-owncloud ]] && is_oc_installed && docker network inspect ocis_full_ocis-net >/dev/null 2>&1; then
     oc=yes; ocd=$(oc_env OCIS_DOMAIN)
     if [[ -n "$(oc_env COLLABORA)" ]] && docker network inspect ocis_full_collabora-net >/dev/null 2>&1; then
       collab=$(oc_env COLLABORA_DOMAIN); fi
+    [[ -n "$(oc_env KEYCLOAK)" ]] && kc=$(oc_env KEYCLOAK_DOMAIN)
   fi
   mkdir -p "$EDGE_DIR"; [[ -f "$EDGE_DIR/.env" ]] || install -m 600 /dev/null "$EDGE_DIR/.env"
   [[ -n "$(env_get "$EDGE_DIR/.env" TRAEFIK_DOCKER_TAG)" ]] || env_put "$EDGE_DIR/.env" TRAEFIK_DOCKER_TAG "$EDGE_TRAEFIK_TAG"
@@ -375,7 +385,7 @@ services:
       $EDGE_NET: {}
 YML
     if [[ $oc == yes ]]; then   # ownCloud's services reach their own domains through the proxy (as upstream)
-      echo "      ocis:"; echo "        aliases: [\"$ocd\"${collab:+, \"$collab\"}]"
+      echo "      ocis:"; echo "        aliases: [\"$ocd\"${collab:+, \"$collab\"}${kc:+, \"$kc\"}]"
       [[ -n "$collab" ]] && echo "      collabora: {}"   # internal-only network: Collabora stays offline
     fi
     cat <<YML
@@ -553,57 +563,181 @@ muc_mod_set() { # muc_mod_set add|del <module>
   set_env_of "$JITSI_BASE_DIR/current/.env" XMPP_MUC_MODULES "$mods"
 }
 
-# --- lobby-by-default module ---
-LOBBY_MODULE_FILE_REL="prosody/prosody-plugins-custom/mod_muc_lobby_autostart.lua"
-write_lobby_module() {
-  local f="$JITSI_CFG_DIR/$LOBBY_MODULE_FILE_REL"
+# --- meeting roles: admin (moderator) / user / guest, and the lobby ---
+JITSI_PLUGIN_REL="prosody/prosody-plugins-custom"
+ROLES_MODULE_FILE_REL="$JITSI_PLUGIN_REL/mod_muc_manager_roles.lua"
+JITSI_ADMINS_REL="$JITSI_PLUGIN_REL/jitsi_admins.txt"     # one account per line; read live by Prosody
+LOBBY_FLAG_REL="$JITSI_PLUGIN_REL/manager_lobby_on"       # present = lobby on in every room
+OLD_LOBBY_MODULE_REL="$JITSI_PLUGIN_REL/mod_muc_lobby_autostart.lua"   # before V11.1: lobby from room creation
+write_roles_module() {
+  local f="$JITSI_CFG_DIR/$ROLES_MODULE_FILE_REL"
   mkdir -p "$(dirname "$f")"
   cat > "$f" <<'EOF'
--- mod_muc_lobby_autostart.lua  (jitsi-wg-manager)
--- 1) Enables the lobby automatically for EVERY newly created room.
--- 2) Grants membership to authenticated users so admins bypass the lobby;
---    guests are held in the lobby until admitted.
-local jid_split = require 'util.jid'.split;
-local is_healthcheck_room = module:require 'util'.is_healthcheck_room;
+-- mod_muc_manager_roles.lua  (installed by jitsi-wg-manager)
+-- Who is who in every meeting:
+--   admin : an account listed in jitsi_admins.txt -> moderator, never waits in the lobby
+--   user  : any other account                     -> joins without the lobby, not a moderator
+--   guest : no account                            -> waits in the lobby (when it is on)
+-- A browser that logs in keeps joining rooms on its anonymous guest connection; only Jicofo knows
+-- who logged in, and it says so in its reply to that connection (identity='name@domain').
+-- That reply, sent by the focus component, is the only source trusted here.
+-- No jitsi_admins.txt at all = every account is an admin (the behaviour before this module).
+local jid = require 'util.jid';
+local util = module:require 'util';
+local is_healthcheck_room = util.is_healthcheck_room;
+local is_admin = util.is_admin;
 
--- authenticated domain, derived from this MUC host (muc.<domain> -> <domain>)
-local main_domain = module.host:match('^[^.]+%.(.+)$');
+local main_domain = module:get_option_string('muc_mapper_domain_base') or module.host:match('^[^.]+%.(.+)$');
+local guest_domain = 'guest.' .. main_domain;
+local focus_bare = 'focus@auth.' .. main_domain;
+local focus_component = 'focus.' .. main_domain;
+local dir = '/prosody-plugins-custom/';
+local admins_file, lobby_flag = dir .. 'jitsi_admins.txt', dir .. 'manager_lobby_on';
 
-module:hook('muc-room-created', function (event)
-    local room = event.room;
-    if not room or is_healthcheck_room(room.jid) then return; end
-    if room._data.lobbyroom then return; end
-    prosody.events.fire_event('create-lobby-room', { room = room });
+local identities = {};   -- guest bare JID -> account bare JID, as told by Jicofo
+
+local function file_exists(p) local f = io.open(p, 'r'); if f then f:close(); return true; end return false; end
+local function admins()
+    local f = io.open(admins_file, 'r');
+    if not f then return nil; end            -- no list: every account counts as admin
+    local set = {};
+    for line in f:lines() do
+        local u = line:match('^%s*([^%s#]+)');
+        if u then set[u:lower()] = true; end
+    end
+    f:close();
+    return set;
+end
+local function account_of(bare)
+    local _, host = jid.split(bare);
+    if host == main_domain then return bare; end     -- logged in directly on the account domain
+    return identities[bare];
+end
+local function role_of(bare)
+    local acct = account_of(bare);
+    if not acct then return 'guest'; end
+    local node, host = jid.split(acct);
+    if host ~= main_domain or not node then return 'guest'; end
+    local set = admins();
+    if set == nil or set[node:lower()] then return 'admin'; end
+    return 'user';
+end
+
+-- learn which account a guest connection belongs to, from Jicofo's conference replies
+util.process_host_module(guest_domain, function(host_module)
+    host_module:hook('iq/full', function(event)
+        local st = event.stanza;
+        if st.attr.type ~= 'result' then return; end
+        local from = st.attr.from;
+        if from ~= focus_component and jid.bare(from or '') ~= focus_bare then return; end
+        local c = st:get_child('conference', 'http://jitsi.org/protocol/focus');
+        local ident = c and c.attr.identity;
+        if ident and ident ~= '' then
+            identities[jid.bare(st.attr.to)] = jid.bare(ident);
+        end
+    end, 1000);
+    host_module:hook('resource-unbind', function(event)
+        local s = event.session;
+        if s and s.username then identities[s.username .. '@' .. s.host] = nil; end
+    end);
 end);
 
-module:hook('muc-occupant-pre-join', function (event)
+-- admins and users skip the lobby; admins become moderators
+module:hook('muc-occupant-pre-join', function(event)
     local room, occupant = event.room, event.occupant;
-    if not room:get_members_only() or is_healthcheck_room(room.jid) then return; end
-    local _, domain = jid_split(occupant.bare_jid);
-    if domain == main_domain then
-        local aff = room:get_affiliation(occupant.bare_jid);
-        if not aff or aff == 'none' then
-            room:set_affiliation(true, occupant.bare_jid, 'member');
-            -- Prosody computed this occupant's role before the hook ran: none in a members-only
-            -- room. Without a role the join silently fails, so give the member's role now.
-            occupant.role = room:get_default_role('member') or 'participant';
-        end
+    if is_healthcheck_room(room.jid) or is_admin(occupant.bare_jid) then return; end
+    local r = role_of(occupant.bare_jid);
+    if r == 'guest' then return; end
+    local want = (r == 'admin') and 'owner' or 'member';
+    if room:get_affiliation(occupant.bare_jid) ~= want then
+        room:set_affiliation(true, occupant.bare_jid, want);
     end
-end, 0);  -- runs before the lobby check (-4) and core members-only (-5)
+    -- Prosody chose this occupant's role before this hook ran: give the one matching the new affiliation
+    occupant.role = room:get_default_role(want) or 'participant';
+end, 1);   -- before the lobby check (-4) and core members-only (-5)
+
+-- Jicofo makes every logged-in account a moderator: allow that only for admins
+module:hook('muc-pre-set-affiliation', function(event)
+    if event.affiliation ~= 'owner' or event.actor == true then return; end
+    if jid.bare(tostring(event.actor or '')) ~= focus_bare then return; end   -- people granting moderator by hand: allowed
+    if role_of(event.jid) ~= 'admin' then
+        module:log('info', 'Not making %s a moderator: not an admin account', tostring(event.jid));
+        event.allowed = false;
+    end
+end);
+
+-- lobby on (when enabled): switched on once a logged-in person is in the room, never in an empty room
+module:hook('muc-occupant-joined', function(event)
+    local room, occupant = event.room, event.occupant;
+    if is_healthcheck_room(room.jid) or room._data.lobbyroom or not file_exists(lobby_flag) then return; end
+    if role_of(occupant.bare_jid) == 'guest' then return; end
+    prosody.events.fire_event('create-lobby-room', { room = room });
+end);
 EOF
+  chmod a+r "$f"
+}
+ensure_roles_module() { # module file + module list; replaces the pre-V11.1 lobby module (it locked hosts out)
+  write_roles_module
+  muc_mod_set add muc_manager_roles
+  if [[ ",$(muc_mods_get)," == *",muc_lobby_autostart,"* ]]; then
+    muc_mod_set del muc_lobby_autostart
+    rm -f "$JITSI_CFG_DIR/$OLD_LOBBY_MODULE_REL"
+  fi
+  if [[ "$(jitsi_env ENABLE_LOBBY)" == 1 ]]; then lobby_flag_set yes; else lobby_flag_set no; fi
+}
+jitsi_roles_upgrade_offer() { # older installs: the old lobby module locked hosts out — offer the fix at start
+  is_jitsi_installed || return 0
+  [[ ",$(muc_mods_get)," == *",muc_manager_roles,"* ]] && return 0
+  hdr "Jitsi Meet update: meeting roles"
+  warn "This Jitsi Meet uses an older lobby module that can keep the host in the lobby."
+  note "The update lets logged-in admins in as moderators, adds admin / regular-user accounts,"
+  note "and switches the lobby on only once a logged-in person is in the room."
+  if is_jitsi_running; then
+    warn "Applying restarts Jitsi Meet — an ACTIVE meeting will briefly disconnect."
+    local ok; ask_yn ok "Apply the update now?" "yes"
+    [[ "$ok" == yes ]] || { note "Not applied — it is offered again next time, and applied on any Jitsi start."; pause; return 0; }
+    if jitsi_start_verified; then log "Meeting roles updated and Jitsi Meet verified."; audit "JITSI roles-module upgrade"
+    else warn "The update is saved, but Jitsi Meet did not come back fully — see the messages above."; fi
+  else
+    ensure_roles_module; log "Meeting roles update saved — it applies when Jitsi Meet starts."
+  fi
+  pause
+}
+lobby_flag_set() { # lobby_flag_set yes|no
+  local f="$JITSI_CFG_DIR/$LOBBY_FLAG_REL"
+  if [[ "$1" == yes ]]; then mkdir -p "$(dirname "$f")"; : > "$f"; chmod a+r "$f"; else rm -f "$f"; fi
+}
+jitsi_admins_file() { echo "$JITSI_CFG_DIR/$JITSI_ADMINS_REL"; }
+jitsi_admins() { # admin accounts, one per line (no file = every account is an admin)
+  local f; f=$(jitsi_admins_file)
+  [[ -f "$f" ]] || return 0
+  awk '!/^[[:space:]]*#/ && NF { print tolower($1) }' "$f" | sort -u
+}
+jitsi_is_admin() { [[ ! -f "$(jitsi_admins_file)" ]] || jitsi_admins | grep -qx -- "${1,,}"; }
+jitsi_admin_set() { # jitsi_admin_set USER yes|no
+  local f tmp u=${1,,}; f=$(jitsi_admins_file)
+  mkdir -p "$(dirname "$f")"
+  tmp=$(mktemp)
+  { echo "# Jitsi Meet admins (moderators), one account per line — managed by jitsi-wg-manager"
+    jitsi_admins | grep -vx -- "$u" || true
+    [[ "$2" == yes ]] && echo "$u"
+  } > "$tmp"
+  install -m 644 "$tmp" "$f"; rm -f "$tmp"
+}
+jitsi_admins_seed() { # first use of admin rights on an older install: keep today's moderators as admins
+  local f u; f=$(jitsi_admins_file)
+  [[ -f "$f" ]] && return 0
+  mapfile -t _seed < <(jitsi_users)
+  [[ ${#_seed[@]} -gt 0 ]] || return 1
+  for u in "${_seed[@]}"; do jitsi_admin_set "$u" yes; done
+  note "Admin rights are new: all ${#_seed[@]} existing account(s) were moderators, so they are listed as admins."
+  note "Use 'Admin rights' below to turn any of them into a regular user."
 }
 
-apply_lobby() { # $1 = yes|no  (feature + auto-enable in every room)
+apply_lobby() { # $1 = yes|no  (lobby in every room once a logged-in person is in it)
   local env="$JITSI_BASE_DIR/current/.env"
-  if [[ "$1" == "yes" ]]; then
-    set_env_of "$env" ENABLE_LOBBY 1
-    write_lobby_module
-    muc_mod_set add muc_lobby_autostart
-  else
-    set_env_of "$env" ENABLE_LOBBY 0
-    rm -f "$JITSI_CFG_DIR/$LOBBY_MODULE_FILE_REL"
-    muc_mod_set del muc_lobby_autostart
-  fi
+  set_env_of "$env" ENABLE_LOBBY "$([[ "$1" == yes ]] && echo 1 || echo 0)"
+  ensure_roles_module
 }
 
 set_env_of() { sed -i "/^#\{0,1\}${2}=/d" "$1"; printf '%s=%s\n' "$2" "$3" >> "$1"; }
@@ -628,9 +762,9 @@ jitsi_meeting_settings() {
   l=$([[ "$(grep -m1 '^ENABLE_LOBBY='  "$env" | cut -d= -f2)" == "1" ]] && echo yes || echo no)
   n=$(grep -q 'requireDisplayName = true' "$JITSI_CFG_DIR/web/custom-config.js" 2>/dev/null && echo yes || echo no)
   hdr "Meeting settings  (current: guests=$g  lobby=$l  name-control=$n)"
-  note "Guests: join rooms an admin opened, without an account."
+  note "Guests: join rooms a logged-in person opened, without an account."
   ask_yn g "Allow guests to JOIN existing rooms?" "$g"
-  note "Lobby: automatically ON in EVERY room — guests knock and wait until admitted."
+  note "Lobby: ON in every room once a logged-in person is in it — guests knock and an admin admits them."
   ask_yn l "Enable lobby feature?" "$l"
   note "Name control: everyone (incl. guests) MUST enter a display name, and a name"
   note "already in use in that meeting is REJECTED (no duplicates, no anonymous users)."
@@ -662,7 +796,7 @@ jitsi_prepare_dirs() { # host folders for Jitsi's containers, which run as an un
   # only read by the containers: the manager's own files must be readable whatever root's umask is
   for d in "" web prosody prosody/config prosody/prosody-plugins-custom jicofo jvb jigasi jibri; do
     chmod a+rx "$JITSI_CFG_DIR/$d"; done
-  for d in "$JITSI_CFG_DIR/web/custom-config.js" "$JITSI_CFG_DIR"/prosody/prosody-plugins-custom/*.lua; do
+  for d in "$JITSI_CFG_DIR/web/custom-config.js" "$JITSI_CFG_DIR"/prosody/prosody-plugins-custom/*; do
     if [[ -f "$d" ]]; then chmod a+r "$d"; fi; done
 }
 jitsi_domain() { jitsi_env PUBLIC_URL | sed -E 's|^https://||; s|[:/].*$||'; }
@@ -697,7 +831,7 @@ networks:
     external: true
 YML
 }
-jitsi_up() { jitsi_prepare_dirs; edge_apply || return 1; compose_at "$JITSI_BASE_DIR/current" up -d; }
+jitsi_up() { jitsi_prepare_dirs; ensure_roles_module; edge_apply || return 1; compose_at "$JITSI_BASE_DIR/current" up -d; }
 
 #=== Install gates: each step is verified before the next one starts ===========
 jdc() { (cd "$JITSI_BASE_DIR/current" && docker compose "$@" </dev/null); }   # quiet compose helper
@@ -772,6 +906,7 @@ domain_in_use() { # domain_in_use DOMAIN -> prints the app already using that do
   if is_jitsi_installed && [[ "$(jitsi_domain)" == "$1" ]]; then echo "Jitsi Meet"; return 0; fi
   if is_oc_installed && [[ "$(oc_env OCIS_DOMAIN)" == "$1" ]]; then echo "ownCloud"; return 0; fi
   if is_oc_installed && [[ -n "$(oc_env COLLABORA)" && "$(oc_env COLLABORA_DOMAIN)" == "$1" ]]; then echo "Collabora"; return 0; fi
+  if is_oc_installed && [[ -n "$(oc_env KEYCLOAK)" && "$(oc_env KEYCLOAK_DOMAIN)" == "$1" ]]; then echo "ownCloud login (Keycloak)"; return 0; fi
   return 1
 }
 install_stop() { # install_stop "Component" "step" ["hint"] -> clear message; nothing after the failed step runs
@@ -792,6 +927,9 @@ jitsi_gate_config() { # the .env, proxy routing and privacy file the install jus
   [[ "$(env_get "$e" HTTP_PORT)" == 127.0.0.1:* ]] || { warn "Config: Jitsi's web port is not local-only"; bad=1; }
   [[ -s "$JITSI_BASE_DIR/current/$JITSI_EDGE_OVERRIDE" ]] || { warn "Config: shared-proxy routing file missing"; bad=1; }
   [[ -s "$JITSI_CFG_DIR/web/custom-config.js" ]] || { warn "Config: privacy preset (custom-config.js) missing"; bad=1; }
+  [[ -s "$JITSI_CFG_DIR/$ROLES_MODULE_FILE_REL" && ",$(muc_mods_get)," == *",muc_manager_roles,"* ]] \
+    || { warn "Config: meeting-roles module (admins / users / guests) missing"; bad=1; }
+  jitsi_admins | grep -q . || { warn "Config: no admin account listed in $(jitsi_admins_file)"; bad=1; }
   if ! jdc config --quiet 2>/dev/null; then warn "Config: 'docker compose config' rejects the Jitsi configuration"; bad=1; fi
   [[ $bad -eq 0 ]] && log "Configuration OK."
   return $bad
@@ -955,6 +1093,8 @@ config.localRecording = { disable: true };    // block local recording
 EOF
   apply_name_control "$NAMECTL"
   apply_lobby "$ENABLE_LOBBY"
+  ADMIN_USER=${ADMIN_USER,,}   # Prosody stores accounts lowercased
+  jitsi_admin_set "$ADMIN_USER" yes   # the wizard's account is the first admin (moderator)
 
   jitsi_gate_config || { jitsi_install_stop "configuration"; return 0; }
   fw_sync || { jitsi_install_stop "firewall rules"; return 0; }
@@ -1037,7 +1177,8 @@ EOF
  Install dir     : $JITSI_BASE_DIR/current   (.env inside)
  Runtime config  : $JITSI_CFG_DIR
  Admin account   : $ADMIN_USER / $ADMIN_PASS   <-- SAVE NOW
- Account created : yes (verified in Prosody)
+ Account created : yes (verified in Prosody) — admin: moderator in every meeting
+ More accounts   : Jitsi Meet → Users & admins (each one admin or regular user)
  Verified        : $([[ $ENABLE_LETSENCRYPT == yes ]] && echo "Let's Encrypt certificate · ")HTTPS answers · Prosody/Jicofo/videobridge connected
  Guests / Lobby  : $ENABLE_GUESTS / $ENABLE_LOBBY
  Name control   : $NAMECTL (required + unique display names)
@@ -1083,33 +1224,50 @@ opt_jitsi_users() {
     warn "Jitsi is not installed/running — install or start it from the Jitsi Meet menu first."
     pause; return 0
   fi
+  jitsi_admins_seed || true
   while true; do
-    hdr "Jitsi users & admins  (all registered users can create rooms)"
+    hdr "Jitsi users & admins"
+    note "Admin: moderator in every meeting (admits guests from the lobby, mutes, removes)."
+    note "User : logs in and skips the lobby, but is not a moderator. Both can start meetings."
     local r; choose r "Users & admins:" "Back" \
-      "Add user/admin" "List users" "Change password" "Remove user"
+      "Add user or admin" "List users" "Change password" "Remove user" "Admin rights (make admin / regular user)"
     case $r in
       1)
         local u="" ; prompt_username u "New username"; u=${u,,}   # Prosody stores accounts lowercased
         if jitsi_users | grep -x -- "$u" >/dev/null; then warn "User '$u' already exists."; continue; fi
+        local mk="no"; ask_yn mk "Make '$u' an admin (moderator in every meeting)?" "no"
         prompt_password; local p="${PASS_RESULT:-$(randpw)}"
         if prosody_user create "$u" "$p"; then
-          log "User '$u' created — can now log in and create rooms."
+          jitsi_admin_set "$u" "$mk"
+          if [[ "$mk" == yes ]]; then log "Admin '$u' created — logs in as moderator."
+          else log "User '$u' created — can log in and start meetings, without moderator rights."; fi
           [[ -z "$PASS_RESULT" ]] && log "Auto-generated password for '$u': $p   <-- SAVE NOW"
-          audit "JITSI-USER add $u"
+          audit "JITSI-USER add $u admin=$mk"
         else warn "Failed to create '$u' — is prosody healthy?"; fi
         ;;
       2)
-        echo; echo "  Registered users:"
-        local n=0 usr
-        while IFS= read -r usr; do [[ -n "$usr" ]] && { n=$((n+1)); printf "    %d) %s\n" "$n" "$usr"; }; done < <(jitsi_users)
+        echo; echo "  Registered accounts:"
+        local n=0 na=0 usr
+        while IFS= read -r usr; do
+          [[ -n "$usr" ]] || continue
+          n=$((n+1))
+          if jitsi_is_admin "$usr"; then na=$((na+1)); printf "    %d) %-24s admin\n" "$n" "$usr"
+          else printf "    %d) %-24s user\n" "$n" "$usr"; fi
+        done < <(jitsi_users)
         [[ $n -eq 0 ]] && echo "    (none)"
-        echo "  Total: $n user(s)"
+        echo "  Total: $n account(s), $na admin(s)"
+        [[ $n -gt 0 && $na -eq 0 ]] && warn "No admin: nobody can admit guests or moderate meetings."
         ;;
-      3|4)
+      3|4|5)
         mapfile -t ulist < <(jitsi_users)
         [[ ${#ulist[@]} -eq 0 ]] && { warn "No users exist."; continue; }
-        local action="reset password for" ; [[ $r -eq 4 ]] && action="remove"
-        local sel; choose sel "Select the user to $action:" "Back" "${ulist[@]}"
+        local action="reset password for" labels=() x
+        [[ $r -eq 4 ]] && action="remove"
+        [[ $r -eq 5 ]] && action="change admin rights of"
+        for x in "${ulist[@]}"; do
+          if jitsi_is_admin "$x"; then labels+=("$x  (admin)"); else labels+=("$x  (user)"); fi
+        done
+        local sel; choose sel "Select the account to $action:" "Back" "${labels[@]}"
         [[ $sel -eq 0 ]] && continue
         local u="${ulist[$((sel-1))]}"
         if [[ $r -eq 3 ]]; then
@@ -1119,11 +1277,27 @@ opt_jitsi_users() {
             [[ -z "$PASS_RESULT" ]] && log "New auto-generated password: $p   <-- SAVE NOW"
             audit "JITSI-USER passwd $u"
           else warn "Password change failed for '$u'."; fi
+        elif [[ $r -eq 5 ]]; then
+          if jitsi_is_admin "$u"; then
+            [[ $(jitsi_admins | grep -c .) -le 1 ]] && warn "'$u' is the LAST admin — afterwards nobody can admit guests or moderate."
+            local ok; ask_yn ok "Make '$u' a regular user (no moderator rights)?" "no"
+            [[ "$ok" == yes ]] || continue
+            jitsi_admin_set "$u" no; log "'$u' is now a regular user (applies from the next meeting they join)."
+            audit "JITSI-USER admin-off $u"
+          else
+            local ok; ask_yn ok "Make '$u' an admin (moderator in every meeting)?" "yes"
+            [[ "$ok" == yes ]] || continue
+            jitsi_admin_set "$u" yes; log "'$u' is now an admin (applies from the next meeting they join)."
+            audit "JITSI-USER admin-on $u"
+          fi
         else
-          [[ ${#ulist[@]} -eq 1 ]] && warn "'$u' is the LAST account — removing it means nobody can create rooms!"
+          [[ ${#ulist[@]} -eq 1 ]] && warn "'$u' is the LAST account — removing it means nobody can start meetings!"
+          if jitsi_is_admin "$u" && [[ $(jitsi_admins | grep -c .) -le 1 ]]; then
+            warn "'$u' is the LAST admin — afterwards nobody can admit guests or moderate."; fi
           local ok; ask_yn ok "Really remove user '$u'?" "no"
           [[ "$ok" == "yes" ]] || continue
           if prosody_user delete "$u"; then
+            jitsi_admin_set "$u" no
             log "User '$u' removed."; audit "JITSI-USER remove $u"
           else warn "Removal failed for '$u'."; fi
         fi
@@ -2370,11 +2544,193 @@ prompt_oc_password() { # sets PASS_RESULT; single quotes are refused (they would
   done
 }
 
+#=== ownCloud two-factor login: Keycloak (login server) + one-time codes =========
+# ownCloud Infinite Scale's own login has no second factor. Its official deployment ships Keycloak
+# as an optional login server (keycloak.yml); this manager switches it on, removes the upstream demo
+# accounts, and makes every account set up an authenticator app (TOTP) at its first login.
+OCIS_KC_OVERRIDE="manager-keycloak.yml"
+OC_KC_KEEP="$STATE_DIR/owncloud-keycloak.keep"   # secrets of a kept (uninstalled) Keycloak database
+oc_kc_enabled() { is_oc_installed && [[ -n "$(oc_env KEYCLOAK)" ]]; }
+oc_kc_domain()  { oc_env KEYCLOAK_DOMAIN; }
+oc_kc_sanitize_realm() { # FILE: upstream realm -> no demo accounts, password + one-time code for everyone
+  command -v python3 >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y python3-minimal >/dev/null 2>&1 || true
+  command -v python3 >/dev/null || { warn "python3 is needed to prepare the Keycloak settings."; return 1; }
+  python3 - "$1" <<'PY'
+import json, sys
+p = sys.argv[1]
+r = json.load(open(p))
+r['users'] = []                 # upstream demo accounts (admin, einstein, marie, ...) have published passwords
+r['browserFlow'] = 'browser'    # password, then the one-time code (the upstream step-up flow asked it only on demand)
+r['bruteForceProtected'] = True
+r['registrationAllowed'] = False
+found = False
+for a in r.get('requiredActions', []):
+    if a.get('alias') == 'CONFIGURE_TOTP':
+        a['enabled'] = True; a['defaultAction'] = True; found = True
+if not found:
+    sys.exit('CONFIGURE_TOTP required action missing in the realm file')
+json.dump(r, open(p, 'w'), indent=1)
+PY
+}
+oc_kc_config() { # oc_kc_config LOGIN_DOMAIN -> settings, cleaned realm, hardening (before the first start)
+  local env="$OCIS_DIR/.env" cf dbpw="" adpw=""
+  env_put "$env" KEYCLOAK ":keycloak.yml"
+  env_put "$env" KEYCLOAK_DOMAIN "$1"
+  env_put "$env" KEYCLOAK_REALM "oCIS"
+  env_put "$env" KEYCLOAK_ADMIN_USER "kcadmin"
+  if [[ -f "$OC_KC_KEEP" ]] && docker volume inspect ocis_full_keycloak_postgres_data >/dev/null 2>&1; then
+    dbpw=$(env_get "$OC_KC_KEEP" KEYCLOAK_DB_PASSWORD); adpw=$(env_get "$OC_KC_KEEP" KEYCLOAK_ADMIN_PASSWORD)
+  fi
+  env_put "$env" KEYCLOAK_ADMIN_PASSWORD "${adpw:-$(randpw)}"
+  env_put "$env" KEYCLOAK_DB_PASSWORD "${dbpw:-$(randpw)}"
+  oc_kc_sanitize_realm "$OCIS_DIR/config/keycloak/ocis-realm.dist.json" || return 1
+  cat > "$OCIS_DIR/$OCIS_KC_OVERRIDE" <<'YML'
+---
+# Added by jitsi-wg-manager: a random database password (upstream uses "keycloak"), and
+# Keycloak's admin console reachable only from the VPN subnets (WireGuard 10.7.0.x, OpenVPN 10.8.0.x).
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: "${KEYCLOAK_DB_PASSWORD}"
+  keycloak:
+    environment:
+      KC_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD}"
+    labels:
+      - "traefik.http.routers.keycloak-admin.entrypoints=https"
+      - "traefik.http.routers.keycloak-admin.rule=Host(`${KEYCLOAK_DOMAIN}`) && (PathPrefix(`/admin`) || PathPrefix(`/realms/master`))"
+      - "traefik.http.routers.keycloak-admin.priority=1000"
+      - "traefik.http.routers.keycloak-admin.tls.certresolver=http"
+      - "traefik.http.routers.keycloak-admin.service=keycloak"
+      - "traefik.http.routers.keycloak-admin.middlewares=keycloak-vpn-only"
+      - "traefik.http.middlewares.keycloak-vpn-only.ipallowlist.sourcerange=10.7.0.0/24,10.8.0.0/24"
+YML
+  cf=$(env_get "$env" COMPOSE_FILE)
+  [[ ":$cf:" == *":$OCIS_KC_OVERRIDE:"* ]] || env_put "$env" COMPOSE_FILE "$cf:$OCIS_KC_OVERRIDE"
+}
+kc_adm() { # Keycloak's admin CLI inside its container (signs in as the bootstrap admin first)
+  local cfg=/tmp/manager-kcadm.config
+  (cd "$OCIS_DIR" && docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh config credentials \
+      --server http://localhost:8080 --realm master --user "$(oc_env KEYCLOAK_ADMIN_USER)" \
+      --password "$(oc_env KEYCLOAK_ADMIN_PASSWORD)" --config "$cfg" </dev/null >/dev/null 2>&1) || return 1
+  (cd "$OCIS_DIR" && docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@" --config "$cfg" </dev/null)
+}
+kc_user_id() { kc_adm get users -r oCIS -q "username=$1" -q exact=true --fields id --format csv --noquotes 2>/dev/null | head -1 | tr -d '\r'; }
+kc_users() { kc_adm get users -r oCIS --fields username --format csv --noquotes 2>/dev/null | tr -d '\r' | grep . | sort || true; }
+# (outputs are captured before matching: 'grep -q' in a pipe would end it early, which pipefail reports as failure)
+kc_user_exists() { local l; l=$(kc_users); grep -qx -- "$1" <<<"$l"; }
+kc_is_admin() { local o; o=$(kc_adm get-roles -r oCIS --uusername "$1" 2>/dev/null || true); grep -q '"name" *: *"ocisAdmin"' <<<"$o"; }
+kc_has_otp() { local id o; id=$(kc_user_id "$1"); [[ -n "$id" ]] || return 1
+  o=$(kc_adm get "users/$id/credentials" -r oCIS 2>/dev/null || true); grep -q '"type" *: *"otp"' <<<"$o"; }
+kc_user_add() { # kc_user_add USER PASSWORD EMAIL "First Last" admin|user
+  local first=${4%% *} last=${4#* }
+  [[ "$last" == "$4" ]] && last="$first"
+  kc_adm create users -r oCIS -s "username=$1" -s enabled=true -s "email=$3" -s emailVerified=true \
+    -s "firstName=$first" -s "lastName=$last" -s 'requiredActions=["CONFIGURE_TOTP"]' >/dev/null 2>&1 || return 1
+  kc_adm set-password -r oCIS --username "$1" --new-password "$2" >/dev/null 2>&1 || return 1
+  kc_adm add-roles -r oCIS --uusername "$1" --rolename "$([[ $5 == admin ]] && echo ocisAdmin || echo ocisUser)" >/dev/null 2>&1
+}
+kc_set_admin() { # kc_set_admin USER yes|no
+  if [[ $2 == yes ]]; then kc_adm add-roles -r oCIS --uusername "$1" --rolename ocisAdmin >/dev/null 2>&1 \
+      && kc_adm remove-roles -r oCIS --uusername "$1" --rolename ocisUser >/dev/null 2>&1 || true
+  else kc_adm add-roles -r oCIS --uusername "$1" --rolename ocisUser >/dev/null 2>&1 \
+      && kc_adm remove-roles -r oCIS --uusername "$1" --rolename ocisAdmin >/dev/null 2>&1; fi
+}
+kc_reset_otp() { # removes the user's authenticator; the next login asks to set one up again
+  local id c; id=$(kc_user_id "$1"); [[ -n "$id" ]] || return 1
+  while IFS= read -r c; do
+    [[ -n "$c" ]] && kc_adm delete "users/$id/credentials/$c" -r oCIS >/dev/null 2>&1
+  done < <(kc_adm get "users/$id/credentials" -r oCIS 2>/dev/null | python3 -c 'import json,sys; [print(c["id"]) for c in json.load(sys.stdin) if c.get("type")=="otp"]' 2>/dev/null || true)
+  kc_adm update "users/$id" -r oCIS -s 'requiredActions=["CONFIGURE_TOTP"]' >/dev/null 2>&1
+}
+oc_kc_wait_ready() { # Keycloak answers its login discovery document through the proxy (first start imports the realm)
+  local i kc; kc=$(oc_kc_domain)
+  local o
+  for i in $(seq 1 48); do
+    o=$(curl -fsk --noproxy '*' --max-time 5 --resolve "$kc:443:127.0.0.1" \
+      "https://$kc/realms/oCIS/.well-known/openid-configuration" 2>/dev/null || true)
+    grep -q "\"issuer\":\"https://$kc/realms/oCIS\"" <<<"$o" && return 0
+    ui_wait 5 "Waiting for the Keycloak login server on https://$kc"
+  done
+  return 1
+}
+oc_kc_verify() { # gates after the first start: no demo accounts, ownCloud uses Keycloak, admin console not public
+  local kc oc n code wk bad=0; kc=$(oc_kc_domain); oc=$(oc_env OCIS_DOMAIN)
+  n=$(kc_users | grep -cvx admin || true)
+  [[ "$n" -eq 0 ]] || { warn "Keycloak has $n unexpected account(s) — demo accounts must not exist."; bad=1; }
+  wk=$(curl -fsk --noproxy '*' --max-time 5 --resolve "$oc:443:127.0.0.1" "https://$oc/.well-known/openid-configuration" 2>/dev/null || true)
+  grep -q "https://$kc/realms/oCIS" <<<"$wk" || { warn "ownCloud does not send logins to Keycloak yet."; bad=1; }
+  code=$(curl -sk -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 5 --resolve "$kc:443:127.0.0.1" "https://$kc/admin/" 2>/dev/null || true)
+  [[ "$code" == 403 ]] || { warn "Keycloak's admin console answered $code from outside the VPN (expected 403)."; bad=1; }
+  [[ $bad -eq 0 ]] && log "Login server OK: ownCloud signs in through https://$kc, OTP required, no demo accounts, admin console VPN-only."
+  return $bad
+}
+oc_kc_users_menu() {
+  is_oc_running || { warn "ownCloud is not running — start it first."; return 0; }
+  kc_adm get realms/oCIS --fields realm >/dev/null 2>&1 || { warn "Cannot reach Keycloak's admin interface (is the keycloak container up?)."; return 0; }
+  while true; do
+    hdr "ownCloud accounts & two-factor login (Keycloak)"
+    note "Every account sets up an authenticator app (one-time codes) at its first login."
+    note "Admin = ownCloud administrator; user = regular account."
+    local r; choose r "Accounts:" "Back" "Add account" "List accounts" "Reset password" \
+      "Reset two-factor (lost phone)" "Admin rights (make admin / regular user)" "Remove account"
+    case $r in
+      0) return 0 ;;
+      1) local u="" em="" nm="" mk="no"
+         prompt_username u "New username"; u=${u,,}
+         if kc_user_exists "$u"; then warn "'$u' already exists."; continue; fi
+         prompt_email em "Email address"
+         prompt_str nm "Full name" "$u"
+         ask_yn mk "Make '$u' an ownCloud administrator?" "no"
+         prompt_oc_password; local p="${PASS_RESULT:-$(randpw)}"
+         if kc_user_add "$u" "$p" "$em" "$nm" "$([[ $mk == yes ]] && echo admin || echo user)"; then
+           log "Account '$u' created — at first login it scans a QR code with an authenticator app."
+           [[ -z "$PASS_RESULT" ]] && log "Auto-generated password for '$u': $p   <-- SAVE NOW"
+           audit "OWNCLOUD-KC add $u admin=$mk"
+         else warn "Could not create '$u' — see: docker logs of the keycloak container."; fi ;;
+      2) echo; echo "  Accounts (Keycloak realm oCIS):"
+         local x n=0
+         while IFS= read -r x; do
+           [[ -n "$x" ]] || continue; n=$((n+1))
+           printf "    %d) %-22s %-6s two-factor: %s\n" "$n" "$x" "$(kc_is_admin "$x" && echo admin || echo user)" \
+             "$(kc_has_otp "$x" && echo "set up" || echo "not yet (asked at next login)")"
+         done < <(kc_users)
+         [[ $n -eq 0 ]] && echo "    (none)" ;;
+      3|4|5|6)
+         mapfile -t ul < <(kc_users)
+         [[ ${#ul[@]} -gt 0 ]] || { warn "No accounts."; continue; }
+         local sel; choose sel "Select the account:" "Back" "${ul[@]}"
+         [[ $sel -eq 0 ]] && continue
+         local u="${ul[$((sel-1))]}" ok
+         case $r in
+           3) prompt_oc_password; local p="${PASS_RESULT:-$(randpw)}"
+              if kc_adm set-password -r oCIS --username "$u" --new-password "$p" >/dev/null 2>&1; then
+                log "Password changed for '$u'."; [[ -z "$PASS_RESULT" ]] && log "New password: $p   <-- SAVE NOW"
+                audit "OWNCLOUD-KC passwd $u"
+              else warn "Password change failed for '$u'."; fi ;;
+           4) ask_yn ok "Remove '$u''s authenticator? The next login asks to scan a new QR code." "yes"
+              [[ "$ok" == yes ]] || continue
+              if kc_reset_otp "$u"; then log "Two-factor reset for '$u'."; audit "OWNCLOUD-KC otp-reset $u"
+              else warn "Two-factor reset failed for '$u'."; fi ;;
+           5) if kc_is_admin "$u"; then ask_yn ok "Make '$u' a regular user?" "no"; [[ "$ok" == yes ]] && kc_set_admin "$u" no
+              else ask_yn ok "Make '$u' an ownCloud administrator?" "yes"; [[ "$ok" == yes ]] && kc_set_admin "$u" yes; fi
+              [[ "$ok" == yes ]] && { log "Rights changed for '$u' (applies at their next login)."; audit "OWNCLOUD-KC role $u"; } ;;
+           6) warn "Removes the login. The user's files stay in ownCloud until an admin deletes the account there."
+              ask_yn ok "Really remove '$u'?" "no"; [[ "$ok" == yes ]] || continue
+              local id; id=$(kc_user_id "$u")
+              if [[ -n "$id" ]] && kc_adm delete "users/$id" -r oCIS >/dev/null 2>&1; then log "Account '$u' removed."; audit "OWNCLOUD-KC remove $u"
+              else warn "Removal failed for '$u'."; fi ;;
+         esac ;;
+    esac
+    pause
+  done
+}
+
 oc_install() {
   local OC_DOMAIN="" OC_EMAIL="" OC_ADMIN_PASS="" OC_OFFICE="collabora" OC_OFFICE_DOMAIN=""
   local OC_OFFICE_PASS="" OC_TIKA="yes" OC_CLAMAV="no" OC_DATA_MODE="volumes" OC_DATA_PATH=""
   local OC_SMTP="off" OC_SMTP_HOST="" OC_SMTP_PORT="587" OC_SMTP_SENDER="" OC_SMTP_USER=""
   local OC_SMTP_PASS="" OC_SMTP_AUTH="auto" OC_SMTP_ENC="starttls" OC_REUSE="fresh"
+  local OC_MFA="no" OC_KC_DOMAIN=""
   local r mem_mb
 
   mem_mb=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
@@ -2404,10 +2760,25 @@ oc_install() {
     done
     note "Q2 — Let's Encrypt sends certificate expiry notices here."
     prompt_email OC_EMAIL "Email for certificate notices"
+    note "Q2b — Two-factor login: password + a 6-digit code from an authenticator app."
+    note "      Uses Keycloak as login server: one more domain, about 1 GB more RAM, and"
+    note "      accounts are then managed in this menu (ownCloud → Accounts & two-factor login)."
+    ask_yn OC_MFA "Require two-factor login (Keycloak + one-time codes)?" "$OC_MFA"
+    if [[ "$OC_MFA" == yes ]]; then
+      (( mem_mb < 5000 )) && warn "Only ${mem_mb} MB RAM — with Keycloak about 5 GB or more is recommended."
+      while true; do
+        prompt_fqdn OC_KC_DOMAIN "Login domain (FQDN, e.g. login.example.com)"
+        if [[ "$OC_KC_DOMAIN" == "$OC_DOMAIN" ]]; then echo "    Must differ from the ownCloud domain."
+        elif [[ -n "$(domain_in_use "$OC_KC_DOMAIN" || true)" && "$(domain_in_use "$OC_KC_DOMAIN")" != *Keycloak* ]]; then
+          echo "    Already used by $(domain_in_use "$OC_KC_DOMAIN")."
+        else break; fi
+        OC_KC_DOMAIN=""
+      done
+    fi
     if [[ "$OC_REUSE" == "reuse" ]]; then
       note "Q3 — Skipped: the reused data keeps its existing admin password."
     else
-      note "Q3 — Password of the built-in 'admin' account."
+      note "Q3 — Password of the 'admin' account$([[ "$OC_MFA" == yes ]] && echo " (signs in on the Keycloak login page, then sets up its code)")."
       prompt_oc_password; OC_ADMIN_PASS="$PASS_RESULT"
     fi
     note "Q4 — Web office for editing documents in the browser. Collabora runs on an"
@@ -2419,7 +2790,7 @@ oc_install() {
     if [[ "$OC_OFFICE" == "collabora" ]]; then
       while true; do
         prompt_fqdn OC_OFFICE_DOMAIN "Collabora domain (FQDN, e.g. office.example.com)"
-        if [[ "$OC_OFFICE_DOMAIN" == "$OC_DOMAIN" ]]; then echo "    Must differ from the ownCloud domain."
+        if [[ "$OC_OFFICE_DOMAIN" == "$OC_DOMAIN" || "$OC_OFFICE_DOMAIN" == "$OC_KC_DOMAIN" ]]; then echo "    Must differ from the ownCloud and login domains."
         elif [[ "$(domain_in_use "$OC_OFFICE_DOMAIN" || true)" == "Jitsi Meet" ]]; then echo "    Already used by Jitsi Meet."
         else break; fi
         OC_OFFICE_DOMAIN=""
@@ -2433,7 +2804,7 @@ oc_install() {
     ask_yn OC_CLAMAV "Enable antivirus scanning?" "$OC_CLAMAV"
     note "Q7 — Where user files are stored."
     choose r "Data location:" "Back — cancel installation" \
-      "Docker-managed volumes (default)" "A custom folder (e.g. a mounted data disk)"
+      "Docker-managed volumes (recommended)" "A custom folder (e.g. a mounted data disk)"
     case $r in
       0) return 0 ;; 1) OC_DATA_MODE="volumes" ;;
       2) OC_DATA_MODE="path"
@@ -2478,6 +2849,7 @@ oc_install() {
     cat <<EOF
   ┌─ Review ─────────────────────────────────────────────────────────
   │ ownCloud       : https://$OC_DOMAIN
+  │ Two-factor     : $([[ "$OC_MFA" == yes ]] && echo "ON — Keycloak at https://$OC_KC_DOMAIN, code required for every account" || echo off)
   │ Admin password : $([[ "$OC_REUSE" == reuse ]] && echo "kept from previous install" || { [[ -n "$OC_ADMIN_PASS" ]] && echo user-set || echo auto-generate; })
   │ Web office     : $([[ "$OC_OFFICE" == collabora ]] && echo "Collabora at https://$OC_OFFICE_DOMAIN (isolated)" || echo none)
   │ Search / AV    : $OC_TIKA / $OC_CLAMAV
@@ -2492,6 +2864,7 @@ EOF
 
   ui_step 1 5 "Pre-checks (DNS for Let's Encrypt, ports 80/443)"
   local doms=("$OC_DOMAIN"); [[ "$OC_OFFICE" == collabora ]] && doms+=("$OC_OFFICE_DOMAIN")
+  [[ "$OC_MFA" == yes ]] && doms+=("$OC_KC_DOMAIN")
   local gd=0; gate_dns_interactive "$(public_ipv4)" "" "${doms[@]}" || gd=$?
   [[ $gd -eq 0 ]] || { log "Cancelled — nothing changed."; pause; return 0; }
   local owner; owner=$(web_port_owner)
@@ -2579,6 +2952,9 @@ EOF
   else
     env_put "$env" SMTP_SENDER "ownCloud <noreply@$OC_DOMAIN>"
   fi
+  if [[ "$OC_MFA" == yes ]]; then
+    oc_kc_config "$OC_KC_DOMAIN" || { oc_install_stop "preparing the two-factor login (Keycloak)"; return 0; }
+  fi
   edge_set_email "$OC_EMAIL"
   oc_edge_config                       # served by the shared web proxy, next to Jitsi Meet
   chmod 600 "$env"
@@ -2596,8 +2972,20 @@ EOF
   oc_up || { oc_install_stop "starting ownCloud and the shared web proxy"; return 0; }
   audit "OWNCLOUD started tag=$tag domain=$OC_DOMAIN office=$OC_OFFICE tika=$OC_TIKA clamav=$OC_CLAMAV data=$OC_DATA_MODE smtp=$OC_SMTP"
 
-  ui_step 5 5 "Verifying web UI, certificates and office isolation"
+  ui_step 5 5 "Verifying web UI, certificates, login and office isolation"
   local ready="no" tls="no" iso="n/a"
+  if [[ "$OC_MFA" == yes ]]; then
+    oc_kc_wait_ready || { warn "The Keycloak login server did not answer on https://$OC_KC_DOMAIN."
+      note "Logs: cd $OCIS_DIR && docker compose logs --tail=50 keycloak postgres"; oc_install_stop "login server start"; return 0; }
+    log "Login server OK: Keycloak answers on https://$OC_KC_DOMAIN."
+    edge_cert_gate "$OC_KC_DOMAIN" "$since" || { oc_install_stop "TLS certificate for $OC_KC_DOMAIN"; return 0; }
+    if ! kc_user_exists admin; then
+      kc_user_add admin "$OC_ADMIN_PASS" "$OC_EMAIL" "ownCloud Admin" admin \
+        || { oc_install_stop "creating the 'admin' login in Keycloak"; return 0; }
+    fi
+    kc_user_exists admin || { oc_install_stop "verifying the 'admin' login in Keycloak"; return 0; }
+    log "Keycloak account 'admin' ready (ownCloud administrator; sets up its code at first login)."
+  fi
   oc_wait_ready "$OC_DOMAIN" || { warn "ownCloud's web UI did not answer on https://$OC_DOMAIN."
     note "Logs: ownCloud menu → Info, URLs & logs"; oc_install_stop "web UI check"; return 0; }
   ready="yes"; log "Web UI OK: https://$OC_DOMAIN answers."
@@ -2618,7 +3006,10 @@ EOF
     [[ $irc -eq 0 ]] || { warn "Office isolation check failed: $iso"; oc_install_stop "office isolation check"; return 0; }
     log "Office isolation OK: $iso"
   fi
-  audit "OWNCLOUD installed and verified domain=$OC_DOMAIN"
+  if [[ "$OC_MFA" == yes ]]; then
+    oc_kc_verify || { oc_install_stop "two-factor login check"; return 0; }
+  fi
+  audit "OWNCLOUD installed and verified domain=$OC_DOMAIN mfa=$OC_MFA"
   save_report "owncloud-install" <<EOF
 =========================================================
  OWNCLOUD INFINITE SCALE — INSTALLATION REPORT   $(date '+%F %H:%M %Z')
@@ -2630,6 +3021,11 @@ EOF
  Web office      : $([[ "$OC_OFFICE" == collabora ]] && echo "Collabora https://$OC_OFFICE_DOMAIN — console admin / $OC_OFFICE_PASS" || echo none)
  Office egress   : $iso
  Search / AV     : $OC_TIKA / $OC_CLAMAV
+ Two-factor      : $([[ "$OC_MFA" == yes ]] && echo "ON — sign-in page https://$OC_KC_DOMAIN (Keycloak). At the first login each
+                   account scans a QR code with an authenticator app (Aegis, FreeOTP, Google or
+                   Microsoft Authenticator); afterwards it types the 6-digit code after the password.
+ Accounts        : main menu 2 → Accounts & two-factor login (add, reset password, lost phone)
+ Keycloak admin  : https://$OC_KC_DOMAIN/admin/ — from the VPN only; kcadmin / password in $OCIS_DIR/.env" || echo off)
  Data            : $([[ "$OC_DATA_MODE" == path ]] && echo "$OC_DATA_PATH" || echo "Docker volumes ocis_full_ocis-data / ocis_full_ocis-config")
  Notifications   : $([[ "$OC_SMTP" == on ]] && echo "$OC_SMTP_HOST:$OC_SMTP_PORT ($OC_SMTP_ENC)" || echo off)
  Install dir     : $OCIS_DIR   (.env inside, root-only)
@@ -2706,6 +3102,12 @@ oc_info() {
   echo "  Web office     : $([[ -n "$(oc_env COLLABORA)" ]] && echo "Collabora https://$(oc_env COLLABORA_DOMAIN)" || echo none)"
   echo "  Office egress  : $(oc_isolation_line)"
   echo "  Search / AV    : $([[ -n "$(oc_env TIKA)" ]] && echo on || echo off) / $([[ -n "$(oc_env CLAMAV)" ]] && echo on || echo off)"
+  if oc_kc_enabled; then
+    echo "  Two-factor     : ON — login page https://$(oc_kc_domain) (Keycloak)"
+    echo "  Keycloak admin : https://$(oc_kc_domain)/admin/  (from the VPN only; user $(oc_env KEYCLOAK_ADMIN_USER), password in $OCIS_DIR/.env)"
+  else
+    echo "  Two-factor     : off"
+  fi
   echo "  Data           : $(oc_env OCIS_DATA_DIR | grep . || echo "Docker volume ocis_full_ocis-data")"
   echo "  Install dir    : $OCIS_DIR"
   if is_oc_running; then
@@ -2734,16 +3136,20 @@ rb_owncloud() { # rb_owncloud [force] [keep|purge]
     fi
   fi
   oc_backup_certs                   # certificates of an older (pre-proxy) install, if any
+  if [[ "$mode" == keep && -n "$(oc_env KEYCLOAK)" ]]; then   # a reinstall must open the kept Keycloak database
+    install -m 600 /dev/null "$OC_KC_KEEP"
+    printf 'KEYCLOAK_DB_PASSWORD=%s\nKEYCLOAK_ADMIN_PASSWORD=%s\n' "$(oc_env KEYCLOAK_DB_PASSWORD)" "$(oc_env KEYCLOAK_ADMIN_PASSWORD)" > "$OC_KC_KEEP"
+  elif [[ "$mode" == purge ]]; then rm -f "$OC_KC_KEEP"; fi
   edge_apply without-owncloud || true   # the proxy leaves ownCloud's networks before they are removed
   if [[ "$mode" == "purge" ]]; then
     (cd "$OCIS_DIR" && docker compose down -v --remove-orphans) || true
     [[ -n "$data" ]] && rm -rf "$data"; [[ -n "$cfg" ]] && rm -rf "$cfg"
-    docker volume rm ocis_full_ocis-data ocis_full_ocis-config >/dev/null 2>&1 || true
+    docker volume rm ocis_full_ocis-data ocis_full_ocis-config ocis_full_keycloak_postgres_data >/dev/null 2>&1 || true
   else
     (cd "$OCIS_DIR" && docker compose down --remove-orphans) || true
   fi
   docker images --format '{{.Repository}} {{.ID}}' 2>/dev/null \
-    | awk '$1 ~ /^(owncloud\/ocis|collabora\/code|apache\/tika|clamav\/clamav)$/ {print $2}' \
+    | awk '$1 ~ /^(owncloud\/ocis|collabora\/code|apache\/tika|clamav\/clamav|quay\.io\/keycloak\/keycloak)$/ {print $2}' \
     | sort -u | xargs -r docker rmi >/dev/null 2>&1 || true
   rm -rf "$OCIS_DIR"; rmdir "$OCIS_BASE_DIR" 2>/dev/null || true
   fw_sync || true
@@ -3016,14 +3422,14 @@ menu_owncloud() {
     note "URL: https://$(oc_env OCIS_DOMAIN)   release: $(oc_env OCIS_DOCKER_TAG)"
     choose r "ownCloud:" "Back" \
       "$([[ "$st" == running ]] && echo "Stop ownCloud (data kept)" || echo "Start ownCloud")" \
-      "Reset admin password" \
+      "$(oc_kc_enabled && echo "Accounts & two-factor login" || echo "Reset admin password")" \
       "Verify office isolation (no internet access)" \
       "Info, URLs & logs" \
       "Update (current release line)" \
       "Uninstall ownCloud"
     case $r in
       1) if [[ "$st" == running ]]; then stop_component owncloud && log "ownCloud stopped."; else oc_start; fi; pause ;;
-      2) oc_reset_admin; pause ;;
+      2) if oc_kc_enabled; then oc_kc_users_menu; else oc_reset_admin; pause; fi ;;
       3) note "Office egress: $(oc_isolation_line)"; pause ;;
       4) oc_info ;;
       5) oc_update; pause ;;
@@ -3189,6 +3595,7 @@ while [[ $# -gt 0 ]]; do
 done
 preflight
 ui_splash
+jitsi_roles_upgrade_offer
 main_menu
 exit 0
 # Do not remove the marker lines — the embedded WireGuard and OpenVPN installers follow.
