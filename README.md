@@ -33,7 +33,7 @@ The current version is **V11.0** (`Allin1.V11.sh`). Inside the script it calls i
 - Root access (`sudo`)
 - An interactive terminal (TTY (teletypewriter)), for example a normal SSH session — the script will not run through a pipe or cron
 - Internet access to download packages and Docker images
-- For Jitsi Meet or ownCloud with trusted certificates: a domain name pointing to the server, and ports 80 and 443 reachable
+- For Jitsi Meet or ownCloud with trusted certificates: a domain name pointing to the server (one per app; ownCloud with Collabora needs two), and ports 80 and 443 reachable — including in your hosting provider's cloud firewall
 - For ownCloud: at least 2 GB of RAM (Random Access Memory); under 4 GB it warns you
 
 ## Quick start
@@ -55,7 +55,7 @@ A suggested order for a new server:
 
 1. **Server security → OS hardening** (firewall on first)
 2. **VPN** → install WireGuard or OpenVPN and add your first device
-3. Install **Jitsi Meet** and/or **ownCloud** (only one of them can use ports 80/443 at a time)
+3. Install **Jitsi Meet** and/or **ownCloud** — both can run together, each on its own domain with its own certificate
 4. Test a device through the VPN
 5. **Server security → SSH VPN-only lockdown**
 
@@ -116,7 +116,9 @@ After that, delete the script file itself.
 ufw allow 22/tcp && ufw reload
 ```
 
-**"Ports 80/443 are in use by Jitsi Meet / ownCloud".** Only one of the two can use the web ports at a time. The script offers to stop the other one; its data and settings are kept.
+**An install "stopped at: …".** Each install step is checked before the next one starts; the message names the failed step and what to check. The configuration is kept: fix the cause, then use the app's **Start** entry, or uninstall and run the wizard again.
+
+**"Let's Encrypt did NOT issue a certificate".** The script shows Let's Encrypt's own reason. The usual causes are a DNS record that does not point to this server (or a stale IPv6 AAAA record), TCP port 80 blocked in the hosting provider's cloud firewall, or Let's Encrypt's limit of 5 failures per hour. Fix the cause, then choose **Retry**. Jitsi can also switch to a self-signed certificate.
 
 **"Ports 80/443 are used by …, which this tool does not manage".** Another program (for example a web server you installed yourself) holds the ports. Stop or reconfigure it, then try again. Nothing was changed.
 
@@ -150,13 +152,24 @@ V11 was tested on 14 Dec 2026 in an Ubuntu 24.04 container: 244 checks passed, 0
 
 Covered: syntax and static checks, OpenVPN firewall files for iptables, nftables and firewalld, WireGuard and OpenVPN client-to-client switching on a live (container) firewall, simulated reboot and repair, and a walk-through of the menus.
 
+The shared web proxy and install checks (added 16 Dec 2026) were tested with Docker on macOS: Jitsi Meet, ownCloud and Collabora running together behind the proxy, each domain routed to its app, HTTP redirected to HTTPS, Jitsi's WebSocket and BOSH connections, Collabora isolation, a real Let's Encrypt failure (staging server) detected and recovered, stopping and starting ownCloud while Jitsi keeps running, and the firewall rule logic (with a stand-in for `ufw`). Not tested yet: a certificate actually issued on a real server, and the VPN, hardening and lockdown checks on a real server.
+
 Not covered: real IPv6 (Internet Protocol version 6) traffic (the test kernel had no IPv6; the IPv6 rules themselves were checked), a real WireGuard kernel module, real systemd and firewalld (stand-ins were used), and full installer runs on a real server. Test on a non-production server first.
+
+## Jitsi Meet and ownCloud on one server
+
+One shared web proxy (Traefik, container `edge-traefik`, files in `/opt/edge`) owns ports 80 and 443 and sends each domain to its app, with a separate Let's Encrypt certificate per domain. Jitsi Meet listens only on the server itself, and ownCloud's own Traefik is switched off. Installs made with an older version are moved behind the proxy automatically the first time they start; ownCloud's existing certificates are carried over. The proxy is removed when no web app is left.
+
+## Firewall rules
+
+Every install and uninstall adds the ports the installed components need, and removes only rules this script created that nothing needs any more: 80/tcp and 443/tcp for web apps, 10000/udp for Jitsi Meet, and the WireGuard or OpenVPN port. The rules are added even while UFW is off, so turning it on later breaks nothing. **Server security → Firewall — check & repair** does the same on demand. Note that ports published by Docker (80, 443, 10000) are not filtered by UFW; your hosting provider's cloud firewall still has to allow them.
 
 ## Files the script creates on your server
 
 - Log: `/var/log/jitsi-wg-manager.log`
 - Reports of each install or security change: `/root/jitsi-reports/` (root only)
 - Manager state: `/var/lib/jitsi-wg-manager/`
+- Shared web proxy: `/opt/edge/` and the Docker volume `edge_certs` (certificates)
 - **System → Status & paths summary** lists every other path.
 
 ## Credits and licences
