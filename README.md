@@ -164,7 +164,7 @@ Not covered: real IPv6 (Internet Protocol version 6) traffic (the test kernel ha
 
 ## Every step is checked
 
-Each install, start and security change verifies its steps before going on. Every check prints a coloured **PASS**, **WARN** (for example "continued anyway" or a self-signed certificate) or **FAIL** line, and the job ends with a **validation checklist** with a pass count. If a step fails, the job stops there and the checklist shows what passed and what failed. The same checklist is saved in the install report under `/root/jitsi-reports/`.
+Each install, start and security change verifies its steps before going on. Every check prints a coloured **PASS**, **WARN** (for example "continued anyway" or a self-signed certificate) or **FAIL** line, and the job ends with a **validation checklist** with a pass count. A job never goes on after a failed step: it stops there and the checklist shows what passed and which step failed. There is no "continue anyway" — for example, an install waits until DNS really points to the server (check again, or cancel), and OS hardening only switches the firewall on after SSH, fail2ban and every needed rule are confirmed. If SSH does not come back after its settings change, the previous settings are restored first. The same checklist is saved in the install report under `/root/jitsi-reports/`.
 
 ## Jitsi Meet accounts: admins, users and guests
 

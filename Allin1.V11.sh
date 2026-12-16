@@ -833,9 +833,15 @@ jitsi_meeting_settings() {
   set_env_of "$env" ENABLE_GUESTS "$([[ $g == yes ]] && echo 1 || echo 0)"
   apply_lobby "$l"
   apply_name_control "$n"
-  if is_jitsi_running; then
-    compose_at "$JITSI_BASE_DIR/current" down && jitsi_up \
-      || warn "Settings are saved, but the restart failed — start Jitsi Meet from its menu."
+  if is_jitsi_running; then   # restart, then the same checks as Start (backend, HTTPS, certificate)
+    gate_reset
+    if ! compose_at "$JITSI_BASE_DIR/current" down; then
+      install_stop "Meeting settings" "stopping Jitsi Meet" "Settings are saved; restart Jitsi Meet from its menu."; return 0
+    fi
+    if ! jitsi_start_verified; then
+      install_stop "Meeting settings" "restarting Jitsi Meet with the new settings" "Settings are saved; fix the cause above, then use Jitsi Meet → Start."; return 0
+    fi
+    gate_summary "Meeting settings"
   else
     note "Jitsi Meet is stopped — settings are saved and apply on its next start."
   fi
@@ -924,28 +930,23 @@ gate_dns() { # gate_dns DOMAIN PUBLIC_IPV4 -> 0 when Let's Encrypt can reach thi
   else gate_fail "DNS $d" "not ready for Let's Encrypt (see above)"; fi
   return $bad
 }
-gate_dns_interactive() { # gate_dns_interactive PUBLIC_IPV4 ALT_LABEL DOMAIN... -> 0 go on | 1 cancel | 2 ALT chosen
-  local ip4=$1 alt=$2 d bad dr anyway; shift 2   # ALT_LABEL "" = no alternative offered
-  anyway="Continue anyway (not recommended: failed requests count against the Let's Encrypt limits)"
+gate_dns_interactive() { # gate_dns_interactive PUBLIC_IPV4 ALT_LABEL DOMAIN... -> 0 DNS ready | 1 cancel | 2 ALT chosen
+  local ip4=$1 alt=$2 d bad dr; shift 2   # ALT_LABEL "" = no alternative offered
+  # no "continue anyway": the install only goes on once DNS really points here
   while true; do
     bad=0; for d in "$@"; do gate_dns "$d" "$ip4" || bad=1; done
     [[ $bad -eq 0 ]] && return 0
-    note "Fix the DNS record(s) at your DNS provider (changes can take minutes to propagate)."
+    note "Fix the DNS record(s) at your DNS provider (changes can take minutes to propagate), then check again."
     if [[ -n "$alt" ]]; then
-      choose dr "DNS is not ready for Let's Encrypt — what now?" "Cancel — nothing was changed" \
-        "Check DNS again" "$alt" "$anyway"
+      choose dr "DNS is not ready for Let's Encrypt — what now?" "Cancel — nothing was changed" "Check DNS again" "$alt"
     else
-      choose dr "DNS is not ready for Let's Encrypt — what now?" "Cancel — nothing was changed" \
-        "Check DNS again" "$anyway"
-      [[ $dr -eq 2 ]] && dr=3
+      choose dr "DNS is not ready for Let's Encrypt — what now?" "Cancel — nothing was changed" "Check DNS again"
     fi
     case $dr in
       1) continue ;;
       2) for d in "$@"; do [[ "$(gate_status "DNS $d")" == FAIL ]] && gate_warn "DNS $d" "skipped — self-signed certificate chosen"; done
          return 2 ;;
-      3) for d in "$@"; do [[ "$(gate_status "DNS $d")" == FAIL ]] && gate_warn "DNS $d" "continued anyway — the certificate request may fail"; done
-         warn "Continuing with DNS warnings — the certificate request may fail."; return 0 ;;
-      *) return 1 ;;
+      *) gate_summary "DNS check (cancelled)"; return 1 ;;
     esac
   done
 }
@@ -972,9 +973,14 @@ domain_in_use() { # domain_in_use DOMAIN -> prints the app already using that do
   return 1
 }
 install_stop() { # install_stop "Component" "step" ["hint"] -> clear message; nothing after the failed step runs
-  gate_fail "$2" "failed — the job stopped here"
+  local last="" lst lname ldet
+  (( ${#GATE_LOG[@]} )) && last=${GATE_LOG[${#GATE_LOG[@]}-1]}
+  if [[ "$last" == FAIL\|* ]]; then   # the failed check is already listed: mark the stop on its own line
+    IFS='|' read -r lst lname ldet <<<"$last"
+    GATE_LOG[${#GATE_LOG[@]}-1]="FAIL|$lname|$ldet — the job stopped here"
+  else gate_fail "$2" "failed — the job stopped here"; fi
   gate_summary "$1 (stopped)"
-  warn "$1 installation stopped at: $2. Later steps were NOT run."
+  warn "$1 stopped at step: $2. Later steps were NOT run."
   [[ -n "${3:-}" ]] && note "$3"
   audit "INSTALL $1 STOPPED at: $2"
   pause
@@ -1433,7 +1439,9 @@ wg_install() {
   port=$(wg_port)
   first=$(wg_clients | sed -n 1p); cdir=$(wg_client_dir)
   vpn_gate wireguard || { install_stop "WireGuard" "verification" "Fix the cause above (or uninstall WireGuard and install again)."; return 0; }
-  wg_c2c_set "$c2c" || warn "Could not apply client-to-client = ${c2c^^} — set it from the VPN menu."
+  wg_c2c_set "$c2c" || { install_stop "WireGuard" "client-to-client = ${c2c^^}" "Set it from VPN → client-to-client, which checks the live firewall."; return 0; }
+  [[ "$(wg_c2c_state)" == "$c2c" ]] || { install_stop "WireGuard" "client-to-client = ${c2c^^} (live firewall check)"; return 0; }
+  gate_pass "Client-to-client" "${c2c^^} — $(c2c_label "$c2c")"
   c2c=$(wg_c2c_state)
   audit "WG installed port=$port first_client=$first c2c=$c2c"
 
@@ -2289,13 +2297,20 @@ EOF
 
   ui_step 1 4 "System update, auto-updates and security packages"
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -y && apt-get upgrade -y
-  apt-get install -y unattended-upgrades ufw fail2ban curl ca-certificates gnupg tcpdump
+  if ! { apt-get update -y && apt-get upgrade -y; }; then
+    install_stop "OS hardening" "system update (apt-get update / upgrade)" "Check internet access and apt sources, then run OS hardening again."; return 0
+  fi
+  if ! apt-get install -y unattended-upgrades ufw fail2ban curl ca-certificates gnupg tcpdump; then
+    install_stop "OS hardening" "installing security packages" "Run: apt-get install -y ufw fail2ban unattended-upgrades"; return 0
+  fi
   cat >/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 EOF
+  if command -v ufw >/dev/null && command -v fail2ban-client >/dev/null && [[ -s /etc/apt/apt.conf.d/20auto-upgrades ]]; then
+    gate_pass "Security packages" "system updated; ufw, fail2ban and automatic updates installed"
+  else install_stop "OS hardening" "security packages check" "ufw or fail2ban is missing after installation."; return 0; fi
   ui_step 2 4 "SSH hardening (port $SSH_PORT)"
   local old_ssh_port prev_dropin=""; old_ssh_port=$(ssh_port_now); old_ssh_port=${old_ssh_port:-22}
   if [[ -f "$SSHD_DROPIN" ]]; then prev_dropin=$(mktemp); cp -a "$SSHD_DROPIN" "$prev_dropin"; fi
@@ -2313,11 +2328,11 @@ ClientAliveCountMax 2
 PermitEmptyPasswords no
 EOF
   } >>"$SSHD_DROPIN"
+  local restore_ssh_settings='if [[ -n "$prev_dropin" ]]; then cat "$prev_dropin" > "$SSHD_DROPIN"; else rm -f "$SSHD_DROPIN"; fi'
   if ! sshd -t; then   # never leave a drop-in behind that would stop sshd on its next restart
-    if [[ -n "$prev_dropin" ]]; then cat "$prev_dropin" > "$SSHD_DROPIN"; rm -f "$prev_dropin"; else rm -f "$SSHD_DROPIN"; fi
-    die "sshd config test failed — the new SSH settings were discarded; SSH left untouched."
+    eval "$restore_ssh_settings"; [[ -n "$prev_dropin" ]] && rm -f "$prev_dropin"
+    install_stop "OS hardening" "SSH settings test (sshd -t)" "The new SSH settings were discarded; SSH was left untouched."; return 0
   fi
-  [[ -n "$prev_dropin" ]] && rm -f "$prev_dropin"
   if is_lockdown_active && [[ "$SSH_PORT" != "$old_ssh_port" ]]; then
     # lockdown: the new port must be reachable from the VPN BEFORE sshd moves to it
     ufw allow from "$(vpn_subnet)" to any port "$SSH_PORT" proto tcp comment 'SSH via VPN only'
@@ -2327,7 +2342,17 @@ EOF
   fi
   systemctl daemon-reload
   systemctl restart ssh.socket 2>/dev/null || true
-  systemctl restart ssh
+  local sshok=no i
+  if systemctl restart ssh; then
+    for i in 1 2 3 4 5; do ss -ltnH "sport = :$SSH_PORT" 2>/dev/null | grep -q . && { sshok=yes; break; }; sleep 1; done
+  fi
+  if [[ $sshok != yes ]]; then   # put the previous settings back so SSH keeps working, then stop
+    eval "$restore_ssh_settings"; [[ -n "$prev_dropin" ]] && rm -f "$prev_dropin"
+    systemctl daemon-reload; systemctl restart ssh.socket 2>/dev/null || true; systemctl restart ssh || true
+    install_stop "OS hardening" "SSH restart on port $SSH_PORT" "The previous SSH settings were restored. Check: systemctl status ssh"; return 0
+  fi
+  [[ -n "$prev_dropin" ]] && rm -f "$prev_dropin"
+  gate_pass "SSH settings" "listening on $SSH_PORT$([[ $DISABLE_ROOT_SSH == yes ]] && echo ", root login off")$([[ $DISABLE_SSH_PASSWORDS == yes ]] && echo ", passwords off")"
   ui_step 3 4 "fail2ban brute-force protection"
   # re-apply keeps what was tuned in the Fail2ban menu (ban settings + whitelist); VPN subnets always stay
   local bt="1h" ft="10m" mr="5" ign="127.0.0.1/8 ::1 $WG_SUBNET $OVPN_SUBNET" e
@@ -2347,7 +2372,12 @@ ignoreip = $ign
 enabled = true
 port    = $SSH_PORT
 EOF
-  systemctl enable --now fail2ban; systemctl restart fail2ban
+  local f2bok=no
+  if systemctl enable --now fail2ban && systemctl restart fail2ban; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do fail2ban-client status sshd >/dev/null 2>&1 && { f2bok=yes; break; }; sleep 1; done
+  fi
+  [[ $f2bok == yes ]] || { install_stop "OS hardening" "fail2ban sshd jail" "Check: systemctl status fail2ban ; fail2ban-client status"; return 0; }
+  gate_pass "fail2ban" "sshd jail active (ban $bt after $mr failures in $ft; VPN subnets never banned)"
   ui_step 4 4 "Firewall (UFW) baseline"
   ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null
   if is_lockdown_active; then
@@ -2358,7 +2388,7 @@ EOF
       ufw delete allow "$old_ssh_port/tcp" >/dev/null 2>&1 || true
     fi
   fi
-  fw_sync || warn "Some component firewall rules are missing — see above."
+  fw_sync || { install_stop "OS hardening" "firewall rules for installed components" "UFW was NOT enabled. Fix the rules (Server security → Firewall), then run OS hardening again."; return 0; }
   # gate: never switch on 'deny incoming' unless SSH is listening AND allowed on its port
   if ! ss -ltnH "sport = :$SSH_PORT" 2>/dev/null | grep -q .; then
     warn "SSH is NOT listening on port $SSH_PORT — UFW was NOT enabled (it would lock you out)."
@@ -2371,10 +2401,7 @@ EOF
   fi
   ufw status | grep "Status: active" >/dev/null || ufw --force enable
   ufw_active || { install_stop "OS hardening" "enabling UFW" "Check: ufw status verbose"; return 0; }
-  if ! systemctl is-active --quiet fail2ban || ! fail2ban-client status sshd >/dev/null 2>&1; then
-    install_stop "OS hardening" "fail2ban sshd jail" "Check: systemctl status fail2ban ; fail2ban-client status"; return 0
-  fi
-  gate_pass "OS hardening" "SSH listening on $SSH_PORT, UFW active, fail2ban sshd jail running"
+  gate_pass "UFW firewall" "active — incoming denied except SSH and the installed components"
   date '+%F %H:%M' > "$STATE_DIR/os_hardened"
   audit "OS hardened ssh_port=$SSH_PORT root=$DISABLE_ROOT_SSH passwords=$DISABLE_SSH_PASSWORDS"
   gate_summary "OS hardening"
@@ -3271,19 +3298,24 @@ EOF
   pause
 }
 
-oc_start() { # start, then verify the web UI and its certificate through the shared proxy
-  gate_reset
-  local since; since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  oc_up || { warn "ownCloud could not be started (details above)."; return 0; }
-  if oc_kc_enabled; then
-    if oc_kc_wait_ready; then
-      if kc_link_directory; then gate_pass "Admin-screen accounts" "Keycloak reads ownCloud's user directory (read-only)"
-      else gate_fail "Admin-screen accounts" "Keycloak could not connect to ownCloud's user directory"; fi
-    else warn "The Keycloak login server is not answering yet — sign-in will fail until it does."; fi
+OC_START_OK="no"   # result of the last oc_start (oc_start itself returns 0 so menus keep running)
+oc_start() { # start, then verify step by step; stops at the first failed check
+  gate_reset; OC_START_OK="no"
+  local since step=""; since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if ! oc_up; then step="starting the containers and the shared web proxy"
+  elif oc_kc_enabled && ! oc_kc_wait_ready; then step="login server (Keycloak)"
+  elif oc_kc_enabled && ! kc_link_directory; then gate_fail "Admin-screen accounts" "Keycloak could not connect to ownCloud's user directory"
+    step="connecting Keycloak to ownCloud's user directory"
+  else
+    oc_kc_enabled && gate_pass "Admin-screen accounts" "Keycloak reads ownCloud's user directory (read-only)"
+    if ! oc_wait_ready "$(oc_env OCIS_DOMAIN)"; then step="ownCloud web UI"
+    elif ! edge_cert_gate "$(oc_env OCIS_DOMAIN)" "$since"; then step="TLS certificate for $(oc_env OCIS_DOMAIN)"
+    fi
   fi
-  if oc_wait_ready "$(oc_env OCIS_DOMAIN)" && edge_cert_gate "$(oc_env OCIS_DOMAIN)" "$since"; then
-    log "ownCloud started and verified."; audit "START owncloud"
-  else warn "ownCloud is not fully working — see the messages above."; fi
+  if [[ -n "$step" ]]; then
+    install_stop "ownCloud start" "$step" "Fix the cause above, then use ownCloud → Start again."; return 0
+  fi
+  OC_START_OK="yes"; log "ownCloud started and verified."; audit "START owncloud"
   gate_summary "ownCloud start"
   return 0
 }
@@ -3324,8 +3356,9 @@ oc_update() {
   if ! compose_at "$OCIS_DIR" pull; then
     warn "Image download failed — the running version is unchanged."; return 0
   fi
-  if is_oc_running; then
-    compose_at "$OCIS_DIR" up -d --remove-orphans || { warn "New images downloaded, but the restart failed — use ownCloud → Start."; return 0; }
+  if is_oc_running; then   # restart on the new images, then the same step-by-step checks as Start
+    oc_start
+    [[ "$OC_START_OK" == yes ]] || { warn "Update downloaded, but ownCloud did not come back fully — see the checklist above."; return 0; }
   fi
   log "Update complete."
   oc_note_newer_line "$newest" "$mm"
