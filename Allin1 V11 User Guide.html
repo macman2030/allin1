@@ -302,13 +302,13 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>show(+b.datas
 /* menu tree */
 const TREE=[
 {n:1,t:"Jitsi Meet",s:"video meetings",pre:"Not installed: only <em>1 Install Jitsi Meet (guided wizard)</em>. Installed:",it:[
-[1,"Start / Stop Jitsi Meet (data kept)","Stop takes the containers fully down, so they stay down after a reboot. Start first checks ports 80/443 when Jitsi uses Let's Encrypt."],
+[1,"Start / Stop Jitsi Meet (data kept)","Stop takes the containers fully down, so they stay down after a reboot. Start then checks the backend and HTTPS through the shared web proxy."],
 [2,"Meeting settings (guests / lobby / name control)","Three yes/no questions, then applies them. Applying restarts the containers, so an active meeting disconnects briefly."],
 [3,"Users & admins","Every registered user can create rooms.","1 Add user/admin (Enter = random 20-character password) · 2 List users · 3 Change password (account kept) · 4 Remove user (warns if it is the last account)"],
 [4,"Info & upgrade command","Shows the upgrade command <code>cd /opt/jitsi/current &amp;&amp; docker compose pull &amp;&amp; docker compose up -d</code> and the install folders."],
 [5,"Uninstall Jitsi Meet","Removes containers, images, meeting data, accounts, settings and the session-erase timer. TLS (Transport Layer Security) certificates are backed up first."]]},
 {n:2,t:"ownCloud",s:"files and web office",pre:"Not installed: only <em>1 Install ownCloud (guided wizard)</em>. Installed:",it:[
-[1,"Start / Stop ownCloud (data kept)","Start goes through the port 80/443 check."],
+[1,"Start / Stop ownCloud (data kept)","Start then checks the web page and its certificate through the shared web proxy."],
 [2,"Reset admin password","Shuts ownCloud down, runs ownCloud's own reset tool (you type the new password), then starts it again if it was running."],
 [3,"Verify office isolation (no internet access)","Checks that Collabora sits only on internal Docker networks and that a live outbound connection from inside it fails."],
 [4,"Info, URLs & logs","URL, release, office, search, antivirus, data place, certificate and container state.","Logs: 1 ownCloud log (last 40 lines) · 2 Traefik log for certificate issues (last 40 lines)"],
@@ -345,7 +345,7 @@ $('#tree').innerHTML=TREE.map((a,i)=>`<details${i==2?' open':''}><summary><span 
 
 /* wizards */
 const WZ=[
-["Jitsi Meet (1 → 1)",["Domain, as an FQDN (Fully Qualified Domain Name)","Let's Encrypt? Yes = trusted HTTPS on 80/443 plus an email; No = self-signed on 8443 for testing","Timezone (default UTC)","Admin user name and password (Enter = generated)","Allow guests to join rooms an admin opened?","Lobby on in every room?","Name control: names required and unique?","Session-erase every 30 minutes when idle?"],"Privacy preset always on: no third-party requests, no analytics, no recording or transcription, pre-join page, HTTPS redirect and HSTS (HTTP Strict Transport Security)."],
+["Jitsi Meet (1 → 1)",["Domain, as an FQDN (Fully Qualified Domain Name)","Let's Encrypt? Yes = trusted HTTPS plus an email (DNS is checked first); No = self-signed certificate for testing. Either way the shared web proxy serves it on 443","Timezone (default UTC)","Admin user name and password (Enter = generated)","Allow guests to join rooms an admin opened?","Lobby on in every room?","Name control: names required and unique?","Session-erase every 30 minutes when idle?"],"Privacy preset always on: no third-party requests, no analytics, no recording or transcription, pre-join page, HTTPS redirect and HSTS (HTTP Strict Transport Security)."],
 ["WireGuard (3 → 1)",["Allin1 asks: let devices reach each other? (default No)","Allin1 asks: start now?","The hwdsl2 installer then asks the server address, port (default 51820), first client name and client DNS"],"The first client's QR code is shown after the report. Network 10.7.0.0/24, server 10.7.0.1."],
 ["OpenVPN (3 → 2)",["Address: public IP or a DNS name","Protocol: UDP (User Datagram Protocol, recommended) or TCP (Transmission Control Protocol)","Port: 443 if free, else 1194; ports used by SSH or Jitsi are refused","Client DNS: Unbound on this server (recommended), Quad9, Cloudflare, AdGuard, Google or custom","TLS 1.2 minimum (recommended) or 1.3 only","Server certificate days (30 to 3,650)","Client certificate days","First client name","Password on that client's file?","Let devices reach each other? (default No)"],"Fixed: ECDSA (Elliptic Curve Digital Signature Algorithm) P-256 certificates, tls-crypt-v2 key per client, AES-128-GCM (Advanced Encryption Standard, Galois/Counter Mode). Network 10.8.0.0/24, server 10.8.0.1."],
 ["ownCloud (2 → 1)",["Domain (FQDN)","Email for certificate notices","Admin password (skipped when reusing kept data)","Web office: Collabora (own domain and console password) or none","Full-text search with Apache Tika?","Antivirus with ClamAV? (adds about 1 to 2 GB RAM)","Data in Docker volumes or a folder such as /srv/owncloud","Email notifications: off, or an SMTP (Simple Mail Transfer Protocol) server"],"Checks RAM first and asks whether to reuse or delete data from an earlier install. Demo users and the Traefik dashboard are off."],
@@ -354,7 +354,7 @@ $('#wz').innerHTML=WZ.map(w=>`<div class="card"><h3>${w[0]}</h3><ol>${w[1].map(q
 
 /* recipes */
 const RC=[
-["Set up a new private server",["4 → 1 OS hardening, so the firewall is on before anything else opens ports","3 → choose WireGuard (or OpenVPN), and answer the client-to-client question","Install the apps: 1 → Jitsi Meet and/or 2 → ownCloud (only one of them can hold ports 80/443 at a time)","Connect one device through the VPN and test it","4 → 3 SSH VPN-only lockdown, then type LOCKDOWN","5 → 1 Status to check everything"]],
+["Set up a new private server",["4 → 1 OS hardening, so the firewall is on before anything else opens ports","3 → choose WireGuard (or OpenVPN), and answer the client-to-client question","Install the apps: 1 → Jitsi Meet and/or 2 → ownCloud (both can run together, each on its own domain)","Connect one device through the VPN and test it","4 → 3 SSH VPN-only lockdown, then type LOCKDOWN","5 → 1 Status to check everything"]],
 ["Add a phone or laptop to the VPN",["3 → W1 Add a client, pick a DNS, scan the QR code with the WireGuard app","Or for OpenVPN: 3 → O1, then copy the .ovpn file with the scp command shown and import it in OpenVPN Connect"]],
 ["Stop devices from reaching each other",["3 → W5 (WireGuard) or O8 (OpenVPN)","Read the ON/OFF explanation and choose Yes","Check the VPN menu title now shows OFF"]],
 ["A device is lost or stolen",["OpenVPN: 3 → O4 to drop it now, then O7 Revoke to block it for good","WireGuard: 3 → W4 Remove a client","If SSH is locked to the VPN, make sure another VPN device still works first"]],
@@ -374,17 +374,18 @@ const GR=[
 ["SSH settings tested first","New SSH settings go through sshd -t. If the test fails they are discarded and SSH is left as it was."],
 ["Last-account warnings","Removing the last Jitsi account, or the last VPN client under lockdown, warns first."],
 ["Typed word for data loss","Deleting ownCloud data and the full rollback both need ROLLBACK typed."],
-["One web service on 80/443","Jitsi with Let's Encrypt and ownCloud never fight for the web ports; it asks before stopping one."],
-["Certificates survive reinstall","Let's Encrypt material is backed up on uninstall and reused for the same domain, which avoids Let's Encrypt rate limits."],
+["One shared web proxy on 80/443","Jitsi and ownCloud run together: the proxy sends each domain to its app, each with its own certificate."],
+["Each install step is checked","An install stops at the first failed step and names it; a failed certificate shows Let's Encrypt's own reason."],
+["Certificates survive reinstall","Certificates are kept in the proxy's edge_certs volume and reused for the same domain, which avoids Let's Encrypt rate limits."],
 ["Client-to-client checked live (V11)","WireGuard: the switch checks the running firewall and offers a repair. OpenVPN: a failed switch restores the old files from a backup."]];
 $('#gr').innerHTML=GR.map(g=>`<div class="card"><h3>${g[0]}</h3><p>${g[1]}</p></div>`).join('');
 
 /* ports */
 const PT=[
-["Jitsi Meet (Let's Encrypt)","80/tcp · 443/tcp · 10000/udp","public","/opt/jitsi/current/.env · /opt/jitsi/.jitsi-meet-cfg/"],
-["Jitsi Meet (self-signed)","8443/tcp · 10000/udp","public","same as above"],
+["Shared web proxy","80/tcp · 443/tcp","public; serves Jitsi and ownCloud by domain","/opt/edge/docker-compose.yml · volume edge_certs"],
+["Jitsi Meet","10000/udp (web through the proxy)","public","/opt/jitsi/current/.env · /opt/jitsi/.jitsi-meet-cfg/"],
 ["Session-erase","none","runs every 30 min","/usr/local/bin/jitsi-privacy-wipe.sh · jitsi-privacy-wipe.timer"],
-["ownCloud + Collabora","80/tcp · 443/tcp","Collabora on an internal-only network","/opt/ocis/ocis_full/.env · volumes ocis_full_ocis-data and -config"],
+["ownCloud + Collabora","none (web through the proxy)","Collabora on an internal-only network","/opt/ocis/ocis_full/.env · volumes ocis_full_ocis-data and -config"],
 ["WireGuard","51820/udp by default (installer)","10.7.0.0/24 · server 10.7.0.1","/etc/wireguard/wg0.conf · ~/<client>.conf"],
 ["WireGuard client-to-client OFF (V11)","none","rejects wg0 → wg0","/etc/systemd/system/wg-c2c-isolation.service (or a firewalld direct rule)"],
 ["OpenVPN","443 or 1194, udp or tcp","10.8.0.0/24 · server 10.8.0.1","/etc/openvpn/server/server.conf · ~/<client>.ovpn · log /var/log/openvpn-install.log"],
@@ -397,7 +398,7 @@ const FQ=[
 ["I locked myself out of SSH after the lockdown",`Open your hosting provider's web console (it does not use SSH) and run the line below, with your SSH port in place of 22. Then use Server security → Remove SSH VPN-only lockdown, fix the VPN, and apply the lockdown again.<pre class="cmd">ufw allow 22/tcp &amp;&amp; ufw reload<button class="cp" data-copy="ufw allow 22/tcp &amp;&amp; ufw reload">Copy</button></pre>`],
 ["The client-to-client switch says the rule is missing","WireGuard only. The setting is saved as OFF but the blocking rule is not in the running firewall (for example after someone flushed iptables). Choose Re-apply OFF in the same screen."],
 ["\"Could not switch client-to-client traffic\"","Nothing changed: the old state is kept. For OpenVPN the previous files were restored, and a copy stays in /var/lib/jitsi-wg-manager/c2c-backup-&lt;date&gt;. Check systemctl status openvpn-server@server and the manager log."],
-["Let's Encrypt certificate is not trusted yet","Check that the domain's DNS record points to this server and that port 80 is reachable. For ownCloud, open 2 → 4 Info, URLs &amp; logs → Traefik log."],
+["Let's Encrypt certificate is not trusted yet","Check that the domain's DNS record points to this server and that port 80 is reachable. Open ownCloud → Info, URLs &amp; logs → Web proxy log, or run docker logs edge-traefik."],
 ["\"Ports 80/443 are used by …, which this tool does not manage\"","Another program (often nginx or Apache) holds the web ports. Stop or reconfigure it, then retry. If OpenVPN uses TCP 443, reinstall OpenVPN on UDP or port 1194."],
 ["\"Interactive menu needs a terminal (TTY)\"","The manager only runs interactively. Start it from a normal SSH session (use ssh -t when chaining commands), never through a pipe or cron."],
 ["Colours or box lines look garbled","Your terminal lacks 256 colours or UTF-8. Run NO_COLOR=1 sudo -E bash Allin1.V11.sh. Piped or logged output is always plain."],
